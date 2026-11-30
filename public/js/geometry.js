@@ -561,6 +561,42 @@ export function coplanarTriangles(geometry, tri) {
   return { normal: new THREE.Vector3(nx, ny, nz), triangles: out };
 }
 
+// Geometric centroid of the connected planar face containing the picked triangle.
+// Weight triangle centers by area so the result is independent of tessellation.
+export function planarFaceCenter(geometry, tri) {
+  const { triangles } = coplanarTriangles(geometry, tri);
+  const position = geometry.attributes.position;
+  const key = v => `${Math.round(v.x * 1e4)},${Math.round(v.y * 1e4)},${Math.round(v.z * 1e4)}`;
+  const picked = new Set([0, 1, 2].map(k => key(new THREE.Vector3().fromBufferAttribute(position, tri * 3 + k))));
+  const edgeKey = (a, b) => a < b ? a + '|' + b : b + '|' + a;
+  const edges = new Map();
+  const keys = triangles.map((vertices, index) => {
+    const verticesKeys = vertices.map(key);
+    for (let k = 0; k < 3; k++) {
+      const edge = edgeKey(verticesKeys[k], verticesKeys[(k + 1) % 3]);
+      if (!edges.has(edge)) edges.set(edge, []);
+      edges.get(edge).push(index);
+    }
+    return verticesKeys;
+  });
+  const first = keys.findIndex(vertices => vertices.every(vertex => picked.has(vertex)));
+  if (first < 0) throw new Error('The selected face could not be located.');
+  const pending = [first], visited = new Set(), center = new THREE.Vector3();
+  let area = 0;
+  while (pending.length) {
+    const index = pending.pop();
+    if (visited.has(index)) continue;
+    visited.add(index);
+    const [a, b, c] = triangles[index];
+    const weight = new THREE.Vector3().subVectors(b, a).cross(new THREE.Vector3().subVectors(c, a)).length() / 2;
+    center.addScaledVector(a.clone().add(b).add(c).multiplyScalar(1 / 3), weight);
+    area += weight;
+    for (let k = 0; k < 3; k++) for (const neighbor of edges.get(edgeKey(keys[index][k], keys[index][(k + 1) % 3])) || []) if (!visited.has(neighbor)) pending.push(neighbor);
+  }
+  if (area < 1e-10) throw new Error('The selected face has no area.');
+  return center.divideScalar(area);
+}
+
 // Boolean results contain T-junctions: a vertex that sits in the middle of a neighbouring triangle's
 // edge. Those break edge matching (stray outline lines, invalid STEP shells). This splits every
 // triangle that has such vertices on its edges so all shared edges match exactly.

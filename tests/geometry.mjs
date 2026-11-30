@@ -117,3 +117,66 @@ assert.throws(() => svgGeometry(svg, -1, 3));
 console.log(
   "PASS SVG validation rejects malformed, stroke-only, and invalid dimensions",
 );
+const { planarFaceCenter } = (await cache.get(root + "/js/geometry.js"))
+  .namespace;
+const faceBox = shapeGeometry({ type: "shape", shape: "Box" });
+const topTriangle = Array.from(
+  { length: faceBox.attributes.position.count / 3 },
+  (_, i) => i,
+).find((i) => faceBox.attributes.normal.getY(i * 3) > 0.99);
+const center = planarFaceCenter(faceBox, topTriangle);
+assert.ok(center.distanceTo(new three.Vector3(0, 20, 0)) < 1e-6);
+const rotatedMatrix = new three.Matrix4()
+  .makeTranslation(5, 30, -7)
+  .multiply(new three.Matrix4().makeRotationZ(Math.PI / 4));
+const rotatedBox = shapeGeometry({
+  type: "shape",
+  shape: "Box",
+  matrix: rotatedMatrix.toArray(),
+});
+const rotatedCenter = planarFaceCenter(rotatedBox, topTriangle);
+assert.ok(
+  rotatedCenter.distanceTo(
+    new three.Vector3(0, 20, 0).applyMatrix4(rotatedMatrix),
+  ) < 1e-5,
+);
+console.log(
+  "PASS face centers follow planar faces in world space, including rotated faces",
+);
+// Two disconnected boxes in one body must not produce a midpoint between their top faces.
+const otherBox = faceBox.clone().translate(100, 0, 0),
+  disconnected = new three.BufferGeometry();
+for (const name of ["position", "normal"])
+  disconnected.setAttribute(
+    name,
+    new three.Float32BufferAttribute(
+      [...faceBox.attributes[name].array, ...otherBox.attributes[name].array],
+      3,
+    ),
+  );
+disconnected.userData.planar = new Uint8Array(
+  disconnected.attributes.position.count / 3,
+).fill(1);
+assert.ok(
+  planarFaceCenter(disconnected, topTriangle).distanceTo(center) < 1e-6,
+);
+console.log("PASS face centering excludes disconnected coplanar surfaces");
+const unequal = new three.BufferGeometry();
+unequal.setAttribute(
+  "position",
+  new three.Float32BufferAttribute(
+    [
+      0, 0, 0, 0, 0, 10, 10, 0, 10, 0, 0, 0, 10, 0, 10, 9, 0, 1, 10, 0, 10, 10,
+      0, 0, 9, 0, 1, 10, 0, 0, 0, 0, 0, 9, 0, 1,
+    ],
+    3,
+  ),
+);
+unequal.computeVertexNormals();
+unequal.userData.planar = new Uint8Array(4).fill(1);
+assert.ok(
+  planarFaceCenter(unequal, 0).distanceTo(new three.Vector3(5, 0, 5)) < 1e-6,
+);
+console.log(
+  "PASS geometric face center is independent of unequal triangle tessellation",
+);

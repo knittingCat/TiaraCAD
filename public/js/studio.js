@@ -11,6 +11,7 @@ import {
   frameFromNormal,
   frameMatrix,
 } from "./geometry.js";
+import { mountAlign } from "./align.js";
 import { mountObjectTools } from "./object-tools.js";
 import { mountPivot } from "./pivot.js";
 import { mountShortcuts } from "./shortcuts.js";
@@ -466,14 +467,6 @@ export function mountStudio(api) {
     finish();
   }
   $("#align-xy").onclick = () => align(["x", "z"]);
-  $("#align-shapes").onclick = () => {
-    if (!requireItems(2)) return;
-    dialog(
-      "Align shapes",
-      '<p>The last selected shape stays in place.</p><label>Axis<select name="axis"><option value="x">X · left / right</option><option value="z">Y · front / back</option><option value="y">Z · height</option></select></label><label>Alignment<select name="anchor"><option value="center">Center</option><option value="min">Minimum</option><option value="max">Maximum</option></select></label>',
-      (data) => align([data.get("axis")], data.get("anchor")),
-    );
-  };
   $("#stack-shapes").onclick = () => {
     const items = requireItems(2);
     if (!items) return;
@@ -691,6 +684,10 @@ export function mountStudio(api) {
     (e) => {
       if (api.getMode() !== "idle" || e.button !== 0) return;
       if (e.ctrlKey || e.metaKey) return;
+      if (alignTool?.pointerDown(e)) {
+        e.stopImmediatePropagation();
+        return;
+      }
       if (objectTools?.pointerDown(e)) {
         e.stopImmediatePropagation();
         return;
@@ -1193,6 +1190,11 @@ export function mountStudio(api) {
   }
   const handleRay = new THREE.Raycaster();
   function positionHandles() {
+    if (alignTool.active) {
+      handles.hidden = true;
+      requestAnimationFrame(positionHandles);
+      return;
+    }
     const items = selected(),
       rect = canvas.getBoundingClientRect();
     if (
@@ -1336,6 +1338,18 @@ export function mountStudio(api) {
       pickingPlane = false;
       shortcuts.cancel();
       pivotTool.cancelPicking();
+      alignTool.cancel();
+    },
+  });
+  const alignTool = mountAlign({
+    ...api,
+    transform,
+    finish,
+    prepare: () => {
+      objectTools.cancel();
+      shortcuts.cancel();
+      pivotTool.cancelPicking();
+      pickingPlane = false;
     },
   });
   const directUngroup = $("#ungroup-shapes").onclick;
@@ -1381,20 +1395,21 @@ export function mountStudio(api) {
         },
       });
   }
-  $("#align-shapes").onclick = () =>
+  $("#align-shapes").onclick = () => {
+    if (alignTool.active) {
+      alignTool.cancel();
+      return;
+    }
     objectTools.begin({
       name: "Align",
       count: 2,
       button: $("#align-shapes"),
-      firstLabel: "Click the shape to move.",
-      secondLabel: "Click the reference shape.",
-      settings:
-        '<label>Axis<select name="axis"><option value="xyz">All axes</option><option value="x">X</option><option value="z">Y</option><option value="y">Z · height</option></select></label><label>Alignment<select name="anchor"><option value="center">Center</option><option value="min">Minimum</option><option value="max">Maximum</option></select></label>',
-      complete: (ids, data) => {
-        api.select(ids);
-        align([...data.get("axis")], data.get("anchor"));
-      },
+      firstLabel: "Click the first shape.",
+      secondLabel:
+        "Click the stationary reference shape. Then choose an alignment dot.",
+      complete: (ids) => alignTool.open(ids, ids[1]),
     });
+  };
   $("#slice-shape").onclick = () =>
     objectTools.begin({
       name: "Slice at height",
@@ -1409,6 +1424,11 @@ export function mountStudio(api) {
       },
     });
   const shortcuts = mountShortcuts({
+    startAlignSelection: () => {
+      const ids = api.ids();
+      if (ids.length >= 2) alignTool.open(ids);
+      else $("#align-shapes").click();
+    },
     directUngroup,
     directGroup,
     ...api,
@@ -1424,6 +1444,7 @@ export function mountStudio(api) {
     cancelPlane: () => {
       pickingPlane = false;
       pivotTool.cancelPicking();
+      alignTool.cancel();
     },
     getPlane: () => plane,
     getSnap: () => snap,
@@ -1448,7 +1469,10 @@ export function mountStudio(api) {
   positionHandles();
   Object.assign(window.tiara, {
     addShape,
-    refreshHandles: positionHandles,
+    refreshHandles: () => {
+      positionHandles();
+      alignTool.refresh();
+    },
     pickObject: objectTools.pick,
     selectShapes: (ids) => api.select(ids),
     shapeBounds: () =>
