@@ -901,6 +901,17 @@ function toggleSnap() {
   syncSketchToolbar();
 }
 
+// Lines marked noFill (imported SVG outlines) never shade; this turns the fill on or off for the selection, or the whole sketch.
+function toggleFill() {
+  const ents = selEnts.size ? S.entities.filter((e) => selEnts.has(e.id)) : S.entities;
+  const filled = ents.filter((e) => e.type === 'line' && !e.construction);
+  if (!filled.length) { flash('No lines to fill.'); return; }
+  const to = !filled.every((e) => e.noFill); // all filled already -> turn the fill off
+  filled.forEach((e) => (e.noFill = to));
+  flash(to ? 'Lines only (not filled)' : 'Filled: closed shapes shade and can be extruded');
+  commit();
+}
+
 function toggleConstruction() {
   if (selEnts.size) {
     const ents = S.entities.filter((e) => selEnts.has(e.id));
@@ -1113,7 +1124,8 @@ function renderPlaceDialog() {
   const specific = isSvg
     ? `<label>File</label><span class="val">${esc(svgData.name)}</span>
        <label>Width (${unit})</label><input id="p-width" type="number" step="any" min="0" value="${fmtU(pl.width)}">
-       <label>Height</label><span class="val" id="p-height-ro"></span>`
+       <label>Height</label><span class="val" id="p-height-ro"></span>
+       <label>Fill the middle</label><input id="p-fill" type="checkbox"${pl.fill ? ' checked' : ''} title="Filled shapes can be extruded; unfilled are lines only">`
     : isText
     ? `<label>Text</label><input id="p-text" type="text" value="${esc(pl.text)}">
        <label>Font</label><select id="p-font">${fonts}</select>
@@ -1141,6 +1153,7 @@ function renderPlaceDialog() {
   const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
   if (isSvg) {
     on('#p-width', 'input', (e) => { pl.width = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
+    on('#p-fill', 'change', (e) => { pl.fill = e.target.checked; });
   } else if (isText) {
     on('#p-text', 'input', (e) => { pl.text = e.target.value; updatePlacePreview(); });
     on('#p-font', 'change', (e) => { pl.font = e.target.value; updatePlacePreview(); });
@@ -1237,7 +1250,8 @@ function placeClick(ev) {
 function applyPlace() {
   if (!pl || pl.error || !pl.face) return;
   if (pl.type === 'svg') { // the drawing becomes an ordinary sketch
-    const entities = svgEntities(svgData.parsed, pl.width, pl.center).map((e) => ({ ...e, id: newId() }));
+    const fill = !!pl.fill;
+    const entities = svgEntities(svgData.parsed, pl.width, pl.center).map((e) => ({ ...e, noFill: !fill, id: newId() }));
     doc.counters.sketch++;
     const sk = { id: newId(), name: 'Sketch' + doc.counters.sketch, frame: pl.face.frame, entities, hidden: false };
     doc.sketches.push(sk);
@@ -1247,7 +1261,7 @@ function applyPlace() {
     gTemp.clear();
     $('#dialog').hidden = true;
     setMode('idle');
-    flash(`Imported ${entities.length} lines from ${svgData.name}. They are lines only, not filled.`);
+    flash(`Imported ${entities.length} lines from ${svgData.name}.${fill ? ' Use Extrude on the shaded shapes.' : ' Lines only: select them and press F to fill the middle so you can extrude.'}`);
     commit();
     return;
   }
@@ -2070,6 +2084,7 @@ $('#file-svg').onchange = (ev) => {
 };
 document.querySelectorAll('.sketch-tools [data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
 $('#s-construction').onclick = toggleConstruction;
+$('#s-fill').onclick = toggleFill;
 $('#s-delete').onclick = deleteSelectedEntities;
 $('#s-snap').onclick = toggleSnap;
 $('#s-finish').onclick = finishSketch;
@@ -2166,6 +2181,7 @@ window.addEventListener('keydown', (ev) => {
     else if (k === 'c') setTool('circle');
     else if (k === 'v') setTool('select');
     else if (k === 'x') toggleConstruction();
+    else if (k === 'f') toggleFill();
     else if (k === 'g') toggleSnap();
     else if (ev.key === 'Delete' || ev.key === 'Backspace') deleteSelectedEntities();
   } else if (mode === 'idle') {

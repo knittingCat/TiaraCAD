@@ -78,7 +78,7 @@ Copy/paste uses the editor's own clipboard within the current app tab.
 
 ## Design library and Firebase
 ### Import SVG
-Click Import SVG, choose an `.svg` file, then click a flat face or an origin plane and set the width (the height follows the drawing's proportions). The shapes arrive as lines only (the path itself, curves split into short segments) and the middle is **not** filled. They are ordinary solid lines marked "no fill", so closed shapes are not shaded and can't be extruded as profiles; use them as an outline to trace or to project. Files over 4000 segments are refused: simplify them first.
+Click Import SVG, choose an `.svg` file, then click a flat face or an origin plane and set the width (the height follows the drawing's proportions). The shapes arrive as lines only (the path itself, curves split into short segments) and the middle is **not** filled. By default they are ordinary solid lines marked "no fill", so closed shapes are not shaded and can't be extruded. Tick **Fill the middle** in the import dialog to get shaded, extrudable shapes straight away, or later open the sketch, select lines (or none for the whole sketch) and press **F** (the Fill button) to turn the fill on or off. Files over 4000 segments are refused: simplify them first.
 
 ### Project (`P`)
 Copies a sketch onto a face as a **new sketch**. By default it goes on the top face of the object. Choose the source sketch in the list (or click it) and click another flat face to project there instead. The copy is independent of the original.
