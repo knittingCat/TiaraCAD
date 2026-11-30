@@ -18,7 +18,12 @@ export function mountObjectTools(api) {
     }
     cancel();
     api.cancelOtherTools?.();
-    active = { ...config, ids: [] };
+    active = {
+      ...config,
+      ids: (config.initialIds || []).filter(
+        (id) => api.getMeshes().get(id)?.visible,
+      ),
+    };
     active.button?.classList.add("active");
     panel.innerHTML = `<button class="close-tool" aria-label="Cancel tool">×</button><h3></h3><p class="pick-instruction"></p><div class="pick-settings">${config.settings || ""}</div><p class="pick-error" role="alert"></p>`;
     panel.querySelector("h3").textContent = config.name;

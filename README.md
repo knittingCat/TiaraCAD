@@ -15,7 +15,7 @@ The existing `tlib install knittingCat/TiaraCAD`, `tiaracad`, and `tiaracad-stop
 ## Shape editor
 
 - **Shapes:** drag a box, cylinder, sphere, cone, roof, wedge, torus, or pyramid from the right palette. Or click a palette shape, move the translucent ghost freely over the workplane, and click to place it. Escape cancels without creating anything. Ghost placement follows grid snap and custom workplanes.
-- **Tool flow:** click a tool first, click the first shape, then the reference shape to apply it. Align opens nine visual alignment dots after the two picks; Slice has a cut-height setting in its picking panel. Unary tools need one object.
+- **Tool flow:** select one or more shapes and apply the tool. Group, Ungroup, Duplicate, Delete, Align XY, and Bottom to top act immediately on valid selections. Align opens its dots; Slice opens its height dialog; pivot rotation opens its axis arcs. For reference-based tools, the last selected shape is the reference and earlier shapes move. With only one source selected, click the tool and pick just the target. Tool-first picking still works when nothing is selected.
 - **Select:** click a shape, Shift-click to add/remove shapes, or drag a rectangle in empty space. Selection order matters for placement tools.
 - **On-shape controls:** white corner squares resize width/depth, black midpoint handles resize one axis, the white top square changes height, and the black cone lifts. Curved arrows rotate, with a protractor while dragging. Drag a shape to move it, footprint/height handles to resize, the lift handle to raise it, or any of three rotation handles. Exact dimensions and color are editable in the shape inspector. Shift snaps rotation to 45°, constrains moves to one axis, and makes scaling uniform. Alt scales about the center or drags a copy.
 - **Rotate around object:** click the tool, click shape 1, then shape 2. Three rotation arcs appear around shape 2's center. Drag an arc to choose its axis and rotate shape 1 around that center. Shape 2 stays fixed; rotation supports undo/redo. Escape exits the tool.
@@ -27,7 +27,9 @@ The existing `tlib install knittingCat/TiaraCAD`, `tiaracad`, and `tiaracad-stop
 - **SVG import:** choose an SVG, enter width and thickness in millimetres, and import its filled outlines as a solid on the current workplane. Compound-path holes are preserved. Convert SVG text and strokes to filled outlines before importing. Raster images and embedded scripts are not imported.
 - **Threaded holes and screws:** click a flat face to place the tool at its geometric center, oriented perpendicular to the face. Position fields remain available for deliberate offsets.
 - **Ruler and notes:** place a ruler to read the selection's coordinates, or add notes to the workplane. Both are saved with your design. Click a note to edit it; clear its text to remove it.
-- **Cruise:** select shapes, press C, click a source face, then a face on another shape. The selection rotates and translates to mate those faces.
+- **Cruise:** select shapes and press C, then drag the white grip onto another surface. The preview follows flat, angled, or curved surfaces; release to commit, or Escape to cancel. Shift places below the surface. Choose Shape, Workplane, or a Custom source face as the reference plane. This follows the Cruise interaction described in [Autodesk’s getting started guide](https://images.tinkercad.com/jl5ii4oqrdmc/4nMtGEJi53o3n7V2KJKG7a/0b1818fdecff4868bebc74ebeaf925cf/Tinkercad_Getting_Started_Guide_printable.pdf).
+- **Toolbar:** labeled tool groups wrap instead of squeezing labels. Import and Export menus list file formats. Workplane settings keeps display units and snap spacing together. View buttons have icons and visible labels.
+- **Save status:** edits save automatically to the device and, when signed in, Firebase. Click the status for the specific cloud error, retry, or a downloadable backup. Transient connection failures retry automatically. Oversized preview images are omitted from cloud documents.
 
 The Fusion-style object browser and timeline are removed from the main interface. Sketch, extrusion, revolve, loft, text, fastener, and projection tools are available under **More tools**. Existing `.tiara` files and STEP imports remain supported. STEP and STL exports skip hidden shapes and hole cutters.
 
@@ -112,7 +114,9 @@ Live Firebase verification also confirmed email account creation, owner cloud sa
 - `public/js/align.js`: visual alignment dots, non-destructive hover previews, reference selection, and axis alignment.
 - `public/js/object-tools.js`: tool-first object picking and inline settings.
 - `public/js/pivot.js`: shape-to-shape center rotation with visual axis arcs.
-- `public/js/shortcuts.js`: keyboard commands, mirror, face mating, rulers, notes, shortcut help.
+- `public/js/shortcuts.js`: keyboard commands, mirror, rulers, notes, shortcut help.
+- `public/js/cruise.js`: surface-snapping drag previews and Cruise reference planes.
+- `public/js/editor-chrome.js`: labeled toolbar groups, file menus, and workplane settings.
 - `public/js/svg-import.js`: SVG outline extrusion using the matching vendored Three.js SVG loader.
 - `public/js/library.js`: design library, device saves, authentication, Firestore synchronization.
 - `public/js/icons.js`, `public/logo.svg`, `public/studio.css`: tool icons, Tiara cat logo, UI.

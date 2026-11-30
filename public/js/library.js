@@ -9,6 +9,29 @@ const escape = (s) =>
   );
 const KEY = "tiaracad-library-v1",
   ACTIVE = "tiaracad-active-design";
+export function cloudPayload(entry) {
+  const document = JSON.stringify(entry.data);
+  if (new TextEncoder().encode(document).length > 800000) {
+    const error = new Error(
+      "This design is too large for cloud storage. Download a Tiara backup.",
+    );
+    error.code = "design-too-large";
+    throw error;
+  }
+  const thumbnail =
+    typeof entry.thumbnail === "string" && entry.thumbnail.length < 120000
+      ? entry.thumbnail
+      : null;
+  return {
+    name:
+      String(entry.name || "Untitled design")
+        .trim()
+        .slice(0, 100) || "Untitled design",
+    updatedAt: Number.isFinite(entry.updatedAt) ? entry.updatedAt : Date.now(),
+    document,
+    thumbnail,
+  };
+}
 export function mountLibrary(api) {
   let library = [],
     active = null,
@@ -25,7 +48,38 @@ export function mountLibrary(api) {
     active = localStorage.getItem(ACTIVE);
   } catch {}
   if (!Array.isArray(library)) library = [];
-  const status = (text) => ($("#save-status").textContent = text);
+  let lastSyncError = null;
+  const status = (text) => {
+    $("#save-status").textContent = text;
+  };
+  const syncDialog = document.createElement("dialog");
+  syncDialog.id = "sync-details";
+  syncDialog.innerHTML =
+    '<form method="dialog"><button class="close-dialog" aria-label="Close">×</button><h2>Cloud save status</h2><p class="sync-message"></p><p class="sync-error"></p><div class="dialog-actions"><button type="button" id="sync-download">Download backup</button><button type="button" id="sync-retry">Retry now</button><button>Close</button></div></form>';
+  document.body.append(syncDialog);
+  $("#save-status").setAttribute("role", "button");
+  $("#save-status").tabIndex = 0;
+  $("#save-status").title = "Show cloud save details";
+  function showSync() {
+    syncDialog.querySelector(".sync-message").textContent =
+      $("#save-status").textContent;
+    syncDialog.querySelector(".sync-error").textContent = lastSyncError
+      ? `${lastSyncError.code || "Error"}: ${lastSyncError.message || "The save could not complete."}`
+      : "Your design is also saved on this device.";
+    syncDialog.showModal();
+  }
+  $("#save-status").onclick = showSync;
+  $("#save-status").onkeydown = (event) => {
+    if (event.key === "Enter" || event.key === " ") {
+      event.preventDefault();
+      showSync();
+    }
+  };
+  $("#sync-download").onclick = () => $("#btn-save").click();
+  $("#sync-retry").onclick = () => {
+    syncDialog.close();
+    flush();
+  };
   const notify = (text) => {
     $("#library-status").textContent = text;
     api.flash(text);
@@ -61,7 +115,8 @@ export function mountLibrary(api) {
       preview.width = 480;
       preview.height = 300;
       preview.getContext("2d").drawImage(canvas, 0, 0, 480, 300);
-      entry.thumbnail = preview.toDataURL("image/webp", 0.7);
+      const thumbnail = preview.toDataURL("image/jpeg", 0.65);
+      entry.thumbnail = thumbnail.length < 120000 ? thumbnail : null;
     } catch {}
     library = library.filter((x) => x.id !== active);
     library.unshift(entry);
@@ -220,19 +275,14 @@ export function mountLibrary(api) {
       while (pending.size && user?.uid === uid) {
         const [id, entry] = pending.entries().next().value;
         pending.delete(id);
-        const payload = JSON.stringify(entry.data);
-        if (new TextEncoder().encode(payload).length > 800000) {
-          status("Design too large for cloud · saved on device");
-          continue;
-        }
         status("Saving to cloud…");
         try {
-          await cloud.setDoc(cloud.doc(cloud.db, "users", uid, "designs", id), {
-            name: entry.name,
-            updatedAt: entry.updatedAt,
-            document: payload,
-            thumbnail: entry.thumbnail || null,
-          });
+          const payload = cloudPayload(entry);
+          await cloud.setDoc(
+            cloud.doc(cloud.db, "users", uid, "designs", id),
+            payload,
+          );
+          lastSyncError = null;
           const latest = library.find((x) => x.id === id);
           if (latest) {
             latest.cloudOwner = uid;
@@ -245,9 +295,33 @@ export function mountLibrary(api) {
           render();
         } catch (error) {
           if (!pending.has(id)) pending.set(id, entry);
-          status("Saved on device · waiting to sync");
+          lastSyncError = error;
+          const code = String(error.code || "unknown").replace(
+            "firestore/",
+            "",
+          );
+          const permanent = [
+            "permission-denied",
+            "unauthenticated",
+            "invalid-argument",
+            "failed-precondition",
+            "design-too-large",
+            "resource-exhausted",
+          ].includes(code);
+          status(
+            code === "permission-denied"
+              ? "Cloud access denied · saved on device"
+              : code === "unauthenticated"
+                ? "Sign in again · saved on device"
+                : code === "design-too-large"
+                  ? "Design too large · saved on device"
+                  : permanent
+                    ? "Cloud save needs attention · saved on device"
+                    : "Connection interrupted · saved on device",
+          );
+          $("#save-status").title = "Click for the error and recovery options";
           clearTimeout(retryTimer);
-          retryTimer = setTimeout(flush, 5000);
+          if (!permanent) retryTimer = setTimeout(flush, 5000);
           break;
         }
       }

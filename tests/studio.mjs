@@ -197,8 +197,12 @@ assert.equal(doc.features.length, 2);
 console.log("PASS boolean grouping and ungrouping");
 api.select([a.id]);
 click("slice-shape");
-document.querySelector("#object-tool-panel [name=height]").value = "8";
-window.tiara.pickObject(a.id);
+document.querySelector("#tool-dialog [name=height]").value = "8";
+document
+  .querySelector("#tool-dialog form")
+  .dispatchEvent(
+    new window.Event("submit", { bubbles: true, cancelable: true }),
+  );
 assert.equal(doc.features.find((x) => x.id === a.id).type, "solid");
 assert.ok(Math.abs(bounds(a.id).max.y - 8) < 0.001);
 const g = meshes.get(a.id).geometry,
@@ -580,4 +584,84 @@ assert.equal(
 );
 console.log(
   "PASS drag-and-drop keeps a live ghost and creates exactly one shape on drop",
+);
+
+// Selection-first tools must use every selected object without asking for it again.
+click("create-design");
+const selectionSet = [add("Box"), add("Cylinder"), add("Sphere")];
+api.select(selectionSet.map((f) => f.id));
+const beforeGroup = commits;
+click("group-shapes");
+assert.equal(doc.features.length, 1);
+assert.equal(doc.features[0].children.length, 3);
+assert.equal(commits, beforeGroup + 1);
+assert.equal(document.querySelector("#object-tool-panel").hidden, true);
+click("ungroup-shapes");
+assert.equal(doc.features.length, 3);
+api.select(doc.features.map((f) => f.id));
+click("duplicate-shapes");
+assert.equal(doc.features.length, 6);
+assert.equal(ids.length, 3);
+click("delete-shapes");
+assert.equal(doc.features.length, 3);
+assert.equal(document.querySelector("#object-tool-panel").hidden, true);
+console.log(
+  "PASS select three shapes then Group, Ungroup, Duplicate, or Delete applies immediately to the selection",
+);
+
+api.select([doc.features[0].id]);
+click("stack-shapes");
+assert.equal(document.querySelector("#object-tool-panel").hidden, false);
+assert.match(
+  document.querySelector(".pick-instruction").textContent,
+  /supporting/,
+);
+window.tiara.pickObject(doc.features[2].id);
+assert.equal(document.querySelector("#object-tool-panel").hidden, true);
+assert.equal(
+  bounds(doc.features[0].id).min.y,
+  bounds(doc.features[2].id).max.y,
+);
+api.select(doc.features.map((f) => f.id));
+click("align-shapes");
+assert.equal(document.querySelector("#alignment-controls").hidden, false);
+assert.equal(document.querySelector("#object-tool-panel").hidden, true);
+click("align-shapes");
+click("pivot-tool");
+assert.deepEqual(
+  Array.from(ids),
+  doc.features.slice(0, -1).map((f) => f.id),
+);
+window.tiara.refreshHandles();
+assert.equal(document.querySelector(".orbit-arcs").hidden, false);
+assert.equal(document.querySelector("#object-tool-panel").hidden, true);
+click("pivot-tool");
+console.log(
+  "PASS one preselected source needs only its target; preselected Align and Pivot open their visual controls immediately",
+);
+
+for (const id of [
+  "ruler-tool",
+  "note-tool",
+  "cruise-tool",
+  "show-hidden",
+  "keyboard-help",
+]) {
+  const button = document.getElementById(id);
+  assert.ok(button.querySelector("svg"));
+  assert.ok(button.querySelector("span").textContent.trim());
+  assert.ok(button.closest('[aria-label="Helpers"]'));
+}
+click("workplane-settings-button");
+assert.equal(document.querySelector("#workplane-settings").open, true);
+assert.ok(document.querySelector("#workplane-settings #unit"));
+assert.ok(document.querySelector("#workplane-settings #shape-snap"));
+assert.match(
+  document.querySelector('[data-nav="top"]').textContent,
+  /Top view/,
+);
+assert.equal(document.querySelectorAll("#import-menu button").length, 2);
+assert.equal(document.querySelectorAll("#export-menu button").length, 3);
+console.log(
+  "PASS helpers have icons and labels, file actions are organized, and units and snap share Workplane settings",
 );

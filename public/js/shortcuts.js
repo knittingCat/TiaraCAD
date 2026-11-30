@@ -21,7 +21,7 @@ export const SHORTCUTS = [
   ["Helpers", "Shift while placing workplane", "Flip up direction"],
   ["Helpers", "R", "Place ruler"],
   ["Helpers", "N", "Place note"],
-  ["Helpers", "C", "Cruise: mate two faces"],
+  ["Helpers", "C", "Cruise: drag onto a surface"],
   ["Transform", "D", "Drop to workplane"],
   ["Transform", "Arrow keys", "Move by grid step"],
   ["Transform", "Shift + arrow keys", "Move by 10 grid steps"],
@@ -50,7 +50,6 @@ export function mountShortcuts(api) {
   let clipboard = [],
     repeat = null,
     helper = null,
-    cruiseSource = null,
     showShapePlane = false;
   const helperLines = new THREE.Group();
   scene.add(helperLines);
@@ -81,7 +80,7 @@ export function mountShortcuts(api) {
     ["mirror-shapes", "Mirror", () => mirror()],
     ["ruler-tool", "Ruler", () => placeHelper("ruler")],
     ["note-tool", "Note", () => placeHelper("note")],
-    ["cruise-tool", "Cruise", () => placeHelper("cruise")],
+    ["cruise-tool", "Cruise", () => api.startCruise()],
     ["show-hidden", "Show all", () => property("show")],
     ["keyboard-help", "Shortcuts", () => help.showModal()],
   ];
@@ -297,17 +296,13 @@ export function mountShortcuts(api) {
     return frame;
   }
   function placeHelper(kind) {
-    if (kind === "cruise" && !mutable()) return;
     helper = helper === kind ? null : kind;
-    cruiseSource = null;
     api.flash(
       helper === "ruler"
         ? "Click the workplane to place the ruler."
         : helper === "note"
           ? "Click the workplane to place a note."
-          : helper === "cruise"
-            ? "Click a face on your selected shape, then a target face to mate them."
-            : "Helper cancelled.",
+          : "Helper cancelled.",
     );
   }
   function pointOnPlane(event) {
@@ -325,54 +320,6 @@ export function mountShortcuts(api) {
     controls.mouseButtons.LEFT =
       event.ctrlKey || event.metaKey ? THREE.MOUSE.ROTATE : -1;
     if (!helper) return false;
-    if (helper === "cruise") {
-      api.setRay(event);
-      const hit = api.raycaster.intersectObjects(
-        [...api.getMeshes().values()].filter((m) => m.visible),
-        false,
-      )[0];
-      if (!hit) return true;
-      if (!cruiseSource) {
-        if (!api.ids().includes(hit.object.userData.featureId)) {
-          api.flash("Choose a face on the selected shape first.");
-          return true;
-        }
-        cruiseSource = {
-          point: hit.point.clone(),
-          normal: hit.face.normal.clone(),
-          ids: api.ids().slice(),
-        };
-        api.flash("Now click a face on another shape.");
-        return true;
-      }
-      if (cruiseSource.ids.includes(hit.object.userData.featureId)) {
-        api.flash("Choose a different shape for the target face.");
-        return true;
-      }
-      const items = mutable();
-      if (!items) return true;
-      const rotation = new THREE.Matrix4().makeRotationFromQuaternion(
-        new THREE.Quaternion().setFromUnitVectors(
-          cruiseSource.normal,
-          hit.face.normal.clone().negate(),
-        ),
-      );
-      api.transform(
-        items,
-        new THREE.Matrix4()
-          .makeTranslation(...hit.point)
-          .multiply(rotation)
-          .multiply(
-            new THREE.Matrix4().makeTranslation(
-              ...cruiseSource.point.clone().negate(),
-            ),
-          ),
-      );
-      helper = null;
-      cruiseSource = null;
-      api.finish();
-      return true;
-    }
     const point = pointOnPlane(event);
     if (!point) return true;
     if (helper === "ruler") {
@@ -546,7 +493,7 @@ export function mountShortcuts(api) {
           },
           r: () => placeHelper("ruler"),
           n: () => placeHelper("note"),
-          c: () => placeHelper("cruise"),
+          c: () => api.startCruise(),
           f: fit,
           "+": () => zoom(0.8),
           "=": () => zoom(0.8),
@@ -560,7 +507,6 @@ export function mountShortcuts(api) {
           },
           escape: () => {
             helper = null;
-            cruiseSource = null;
             $("#workplane-tool").classList.remove("active");
             api.cancelPlane?.();
             api.select([]);
@@ -593,7 +539,6 @@ export function mountShortcuts(api) {
     pointerDown,
     cancel: () => {
       helper = null;
-      cruiseSource = null;
     },
   };
 }

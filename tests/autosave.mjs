@@ -9,6 +9,12 @@ const dom = new JSDOM(await readFile("public/index.html", "utf8"), {
   { document } = window;
 document.querySelector("#account-button").innerHTML = "<span>Log in</span>";
 window.HTMLCanvasElement.prototype.getContext = () => null;
+window.HTMLDialogElement.prototype.showModal = function () {
+  this.open = true;
+};
+window.HTMLDialogElement.prototype.close = function () {
+  this.open = false;
+};
 let current = { nextId: 1, features: [], sketches: [], timeline: [] },
   writes = [],
   fail = false,
@@ -42,8 +48,9 @@ const firestore = {
   setDoc: async (path, value) => {
     writes.push({ path, value });
     if (fail) {
+      const error = fail === true ? new Error("offline") : fail;
       fail = false;
-      throw new Error("offline");
+      throw error;
     }
     if (hold) await hold;
   },
@@ -160,4 +167,50 @@ assert.equal(
 );
 console.log(
   "PASS in-flight saves are serialized and finish with the latest edit",
+);
+
+const payload = source.namespace.cloudPayload({
+  name: "x".repeat(140),
+  data: current,
+  updatedAt: 10,
+  thumbnail: "x".repeat(160000),
+});
+assert.equal(payload.name.length, 100);
+assert.equal(payload.thumbnail, null);
+assert.equal(JSON.parse(payload.document).features.length, 4);
+assert.throws(
+  () => source.namespace.cloudPayload({ data: { text: "x".repeat(800001) } }),
+  { code: "design-too-large" },
+);
+fail = Object.assign(new Error("Missing or insufficient permissions."), {
+  code: "permission-denied",
+});
+window.dispatchEvent(new window.Event("tiara-change"));
+runTimer(650);
+await tick();
+assert.match(
+  document.querySelector("#save-status").textContent,
+  /Cloud access denied/,
+);
+assert.equal(
+  [...timers.values()].some((t) => t.ms === 5000),
+  false,
+);
+assert.ok(
+  JSON.parse(window.localStorage.getItem("tiaracad-library-v1"))[0].dirty,
+);
+document.querySelector("#save-status").click();
+assert.equal(document.querySelector("#sync-details").open, true);
+assert.match(
+  document.querySelector(".sync-error").textContent,
+  /permission-denied/,
+);
+document.querySelector("#sync-retry").click();
+await tick();
+assert.equal(
+  document.querySelector("#save-status").textContent,
+  "All changes saved",
+);
+console.log(
+  "PASS oversized thumbnails are omitted, oversized models explain limits, and denied saves retain data with error details and an explicit retry",
 );

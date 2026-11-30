@@ -17,6 +17,8 @@ import { mountObjectTools } from "./object-tools.js";
 import { mountPivot } from "./pivot.js";
 import { mountShortcuts } from "./shortcuts.js";
 import { svgGeometry } from "./svg-import.js";
+import { mountCruise } from "./cruise.js";
+import { mountEditorChrome } from "./editor-chrome.js";
 import { decorateTools } from "./icons.js";
 import { mountLibrary } from "./library.js";
 
@@ -370,6 +372,7 @@ export function mountStudio(api) {
     colorFor: (shape) => colors[SHAPES.indexOf(shape) % colors.length],
     add: (shape, matrix) => addShape(shape, null, matrix),
     prepare: () => {
+      cruiseTool.cancel();
       objectTools.cancel();
       alignTool.cancel();
       shortcuts.cancel();
@@ -473,16 +476,14 @@ export function mountStudio(api) {
   $("#stack-shapes").onclick = () => {
     const items = requireItems(2);
     if (!items) return;
-    if (items.length !== 2)
-      return api.flash(
-        "Select exactly two shapes: the shape to move, then its support.",
-      );
-    const [a, b] = items;
-    const delta = b.m.geometry.boundingBox
-      .getCenter(new THREE.Vector3())
-      .sub(a.m.geometry.boundingBox.getCenter(new THREE.Vector3()));
-    delta.y = b.m.geometry.boundingBox.max.y - a.m.geometry.boundingBox.min.y;
-    transform([a], new THREE.Matrix4().makeTranslation(...delta));
+    const support = items.at(-1).m.geometry.boundingBox;
+    for (const item of items.slice(0, -1)) {
+      const delta = support
+        .getCenter(new THREE.Vector3())
+        .sub(item.m.geometry.boundingBox.getCenter(new THREE.Vector3()));
+      delta.y = support.max.y - item.m.geometry.boundingBox.min.y;
+      transform([item], new THREE.Matrix4().makeTranslation(...delta));
+    }
     finish();
   };
   function sliceAtHeight(height) {
@@ -677,6 +678,11 @@ export function mountStudio(api) {
   }
   $("#workplane-tool").onclick = () => {
     placement.cancel();
+    objectTools.cancel();
+    alignTool.cancel();
+    pivotTool.cancelPicking();
+    shortcuts.cancel();
+    cruiseTool.cancel();
     pickingPlane = !pickingPlane;
     $("#workplane-tool").classList.toggle("active", pickingPlane);
     api.flash(
@@ -694,6 +700,10 @@ export function mountStudio(api) {
         return;
       }
       if (objectTools?.pointerDown(e)) {
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (cruiseTool?.pointerDown(e)) {
         e.stopImmediatePropagation();
         return;
       }
@@ -1195,7 +1205,7 @@ export function mountStudio(api) {
   }
   const handleRay = new THREE.Raycaster();
   function positionHandles() {
-    if (alignTool.active) {
+    if (alignTool.active || cruiseTool.active) {
       handles.hidden = true;
       requestAnimationFrame(positionHandles);
       return;
@@ -1345,6 +1355,7 @@ export function mountStudio(api) {
       shortcuts.cancel();
       pivotTool.cancelPicking();
       alignTool.cancel();
+      cruiseTool.cancel();
     },
   });
   const alignTool = mountAlign({
@@ -1357,6 +1368,7 @@ export function mountStudio(api) {
       shortcuts.cancel();
       pivotTool.cancelPicking();
       pickingPlane = false;
+      cruiseTool.cancel();
     },
   });
   const directUngroup = $("#ungroup-shapes").onclick;
@@ -1389,11 +1401,22 @@ export function mountStudio(api) {
   ]) {
     const button = $("#" + id),
       apply = button.onclick;
-    button.onclick = () =>
+    button.onclick = () => {
+      if (selected().length >= count) {
+        objectTools.cancel();
+        alignTool.cancel();
+        cruiseTool.cancel();
+        pivotTool.cancelPicking();
+        shortcuts.cancel();
+        placement.cancel();
+        apply();
+        return;
+      }
       objectTools.begin({
         name,
         count,
         button,
+        initialIds: selected().map((x) => x.f.id),
         firstLabel,
         secondLabel,
         complete: (ids) => {
@@ -1401,13 +1424,19 @@ export function mountStudio(api) {
           apply();
         },
       });
+    };
   }
   $("#align-shapes").onclick = () => {
     if (alignTool.active) {
       alignTool.cancel();
       return;
     }
+    if (selected().length >= 2) {
+      alignTool.open(api.ids());
+      return;
+    }
     objectTools.begin({
+      initialIds: selected().map((x) => x.f.id),
       name: "Align",
       count: 2,
       button: $("#align-shapes"),
@@ -1417,20 +1446,37 @@ export function mountStudio(api) {
       complete: (ids) => alignTool.open(ids, ids[1]),
     });
   };
-  $("#slice-shape").onclick = () =>
+  $("#slice-shape").onclick = () => {
+    if (selected().length) {
+      objectTools.cancel();
+      alignTool.cancel();
+      pivotTool.cancelPicking();
+      shortcuts.cancel();
+      cruiseTool.cancel();
+      placement.cancel();
+      const box = boxOf(selected());
+      dialog(
+        "Slice at height",
+        `<label>Cut height on Y (mm)<input name="height" type="number" step="any" value="${(box.min.y + box.max.y) / 2}" required></label>`,
+        (data) => sliceAtHeight(Number(data.get("height"))),
+      );
+      return;
+    }
     objectTools.begin({
       name: "Slice at height",
       count: 1,
       button: $("#slice-shape"),
       firstLabel: "Set the cut height, then click the shape.",
       settings:
-        '<label>Height above base (mm)<input name="height" type="number" step="any" value="10" required></label>',
+        '<label>Cut height on Y (mm)<input name="height" type="number" step="any" value="10" required></label>',
       complete: (ids, data) => {
         api.select(ids);
         sliceAtHeight(Number(data.get("height")));
       },
     });
+  };
   const shortcuts = mountShortcuts({
+    startCruise: () => cruiseTool.toggle(),
     startAlignSelection: () => {
       const ids = api.ids();
       if (ids.length >= 2) alignTool.open(ids);
@@ -1453,6 +1499,7 @@ export function mountStudio(api) {
       pickingPlane = false;
       pivotTool.cancelPicking();
       alignTool.cancel();
+      cruiseTool.cancel();
     },
     getPlane: () => plane,
     getSnap: () => snap,
@@ -1465,14 +1512,36 @@ export function mountStudio(api) {
     finish,
     dialog,
     getPlane: () => plane,
-    cancelHelpers: () => shortcuts.cancel(),
+    cancelHelpers: () => {
+      shortcuts.cancel();
+      alignTool.cancel();
+      cruiseTool.cancel();
+      placement.cancel();
+    },
     cancelPlane: () => {
       placement.cancel();
       pickingPlane = false;
       $("#workplane-tool").classList.remove("active");
     },
   });
+  const cruiseTool = mountCruise({
+    ...api,
+    objectTools,
+    editable,
+    transform,
+    finish,
+    getPlane: () => plane,
+    prepare: () => {
+      placement.cancel();
+      objectTools.cancel();
+      alignTool.cancel();
+      shortcuts.cancel();
+      pivotTool.cancelPicking();
+      pickingPlane = false;
+    },
+  });
   decorateTools();
+  mountEditorChrome();
   mountLibrary(api);
   update();
   positionHandles();
