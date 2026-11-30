@@ -4,11 +4,19 @@ A friendly browser-based 3D design studio inspired by Tinkercad. Start with shap
 
 ## Run
 
+Install Node.js (which includes npm), then open Terminal and run these commands to download TiaraCAD and start it:
+
 ```sh
-node server.js
+git clone https://github.com/knittingCat/TiaraCAD.git
+cd TiaraCAD
+npm start
 ```
 
-No runtime npm dependencies. The server starts on port 4200 or the next free port. `NO_OPEN=1` skips opening the browser; `PORT=4300` selects a starting port.
+If you already have the repository, open Terminal in its folder and run `npm start`.
+
+The server opens TiaraCAD in your browser at [http://localhost:4200](http://localhost:4200). If port 4200 is busy, it uses the next free port; open the address printed in Terminal. Keep Terminal running while using TiaraCAD, and press **Control+C** to stop the server.
+
+No `npm install` is needed to run the app; there are no runtime npm dependencies. You can also start it with `node server.js`. `NO_OPEN=1 npm start` skips opening the browser; `PORT=4300 npm start` selects a starting port on macOS/Linux.
 
 The existing `tlib install knittingCat/TiaraCAD`, `tiaracad`, and `tiaracad-stop` launchers continue to work.
 
