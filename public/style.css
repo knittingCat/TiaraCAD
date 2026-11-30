@@ -113,3 +113,7 @@ body[data-ui="cad"] #shape-toolbar #duplicate-shapes,
 body[data-ui="cad"] #shape-toolbar #delete-shapes,
 body[data-ui="cad"] #shape-toolbar #workplane-tool,
 body[data-ui="cad"] #shape-toolbar #reset-workplane { display: none !important; }
+
+/* CAD editor: no Shapes-editor panel or on-shape handles */
+body[data-ui="cad"] #shape-inspector,
+body[data-ui="cad"] #shape-handles { display: none !important; }
