@@ -43,6 +43,14 @@ export function mountEditorChrome() {
       b.addEventListener("click", () => (detail.open = false));
     }
     detail.append(content);
+    detail.addEventListener("toggle", () => {
+      if (!detail.open) return;
+      for (const other of toolbar.querySelectorAll(".file-menu"))
+        if (other !== detail) other.open = false;
+      const rect = summary.getBoundingClientRect();
+      content.style.top = `${rect.bottom + 6}px`;
+      content.style.left = `${Math.max(8, Math.min(rect.right - 246, window.innerWidth - 254))}px`;
+    });
     return detail;
   }
   const imports = menu("import-menu", "Import", [
@@ -101,6 +109,49 @@ export function mountEditorChrome() {
   files.append(imports, exports);
   toolbar.append(files);
   toolbar.querySelectorAll(":scope > .sep").forEach((x) => x.remove());
+  const tooltip = document.createElement("div");
+  tooltip.id = "tool-tooltip";
+  tooltip.setAttribute("role", "tooltip");
+  tooltip.hidden = true;
+  document.body.append(tooltip);
+  for (const button of toolbar.querySelectorAll(".toolbar-group > button")) {
+    const label = button.title || button.textContent.trim();
+    button.setAttribute("aria-label", label);
+    button.removeAttribute("title");
+    button.dataset.tooltip = label;
+  }
+  let tooltipOwner = null;
+  function hideTooltip() {
+    tooltipOwner?.removeAttribute("aria-describedby");
+    tooltipOwner = null;
+    tooltip.hidden = true;
+  }
+  function showTooltip(event) {
+    const button = event.target.closest("[data-tooltip]");
+    if (!button) return;
+    hideTooltip();
+    tooltipOwner = button;
+    tooltip.textContent = button.dataset.tooltip;
+    button.setAttribute("aria-describedby", tooltip.id);
+    tooltip.hidden = false;
+    const rect = button.getBoundingClientRect();
+    tooltip.style.top = `${rect.bottom + 7}px`;
+    tooltip.style.left = `${Math.max(8, Math.min(rect.left, window.innerWidth - tooltip.offsetWidth - 8))}px`;
+  }
+  toolbar.addEventListener("pointerover", showTooltip);
+  toolbar.addEventListener("focusin", showTooltip);
+  toolbar.addEventListener("pointerout", hideTooltip);
+  toolbar.addEventListener("focusout", hideTooltip);
+  toolbar.addEventListener("pointerdown", hideTooltip);
+  toolbar.addEventListener("keydown", (event) => {
+    if (event.key === "Escape") hideTooltip();
+  });
+  function closeMenus() {
+    hideTooltip();
+    imports.open = exports.open = false;
+  }
+  toolbar.addEventListener("scroll", closeMenus);
+  window.addEventListener("resize", closeMenus);
   document.addEventListener("pointerdown", (event) => {
     for (const detail of [imports, exports])
       if (!detail.contains(event.target)) detail.open = false;

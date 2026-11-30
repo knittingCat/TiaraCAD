@@ -1423,79 +1423,76 @@ dialog textarea {
   outline: 2px solid #278da8;
   outline-offset: -2px;
 }
-/* Keep every tool label readable; never shrink buttons into their neighbours. */
+/* One compact row leaves the workplane room to breathe. */
 #shape-toolbar {
   display: flex;
-  flex-wrap: wrap;
-  gap: 8px 12px;
-  align-items: stretch;
-  overflow: visible;
-  padding: 10px 16px;
+  flex-wrap: nowrap;
+  gap: 8px;
+  align-items: center;
+  height: 48px;
+  min-height: 48px;
+  box-sizing: border-box;
+  overflow-x: auto;
+  overflow-y: hidden;
+  padding: 5px 12px;
   background: #f1f3f8;
   z-index: 10;
 }
 #shape-toolbar .toolbar-group {
   display: flex;
   flex: 0 0 auto;
-  flex-wrap: wrap;
-  align-items: stretch;
-  gap: 4px;
-  padding-right: 10px;
+  flex-wrap: nowrap;
+  align-items: center;
+  gap: 2px;
+  padding-right: 8px;
   border-right: 1px solid #dbe1ea;
-  max-width: 100%;
 }
 #shape-toolbar .toolbar-group:last-child {
   border-right: 0;
 }
 #shape-toolbar .toolbar-group > button,
 #shape-toolbar .file-menu > summary {
-  flex: 0 0 88px;
-  width: 88px;
-  min-width: 88px;
-  min-height: 76px;
+  flex: 0 0 36px;
+  width: 36px;
+  min-width: 36px;
+  height: 36px;
+  min-height: 36px;
   box-sizing: border-box;
   display: flex;
-  flex-direction: column;
-  justify-content: flex-start;
+  flex-direction: row;
+  justify-content: center;
   align-items: center;
-  gap: 6px;
-  padding: 8px 5px;
+  gap: 5px;
+  padding: 7px;
   border: 0;
-  border-radius: 8px;
+  border-radius: 7px;
   background: transparent;
-  font-size: 13px;
+  font-size: 12px;
   line-height: 16px;
-  text-align: center;
-  white-space: normal;
+  white-space: nowrap;
   color: #40546d;
 }
-#shape-toolbar .toolbar-group > button > span,
-#shape-toolbar #keyboard-help span,
-#shape-toolbar #ruler-tool span,
-#shape-toolbar #note-tool span,
-#shape-toolbar #cruise-tool span,
-#shape-toolbar #show-hidden span {
-  display: block;
-  width: 100%;
-  min-height: 32px;
-  white-space: normal;
-  overflow-wrap: normal;
-  word-break: normal;
+#shape-toolbar .toolbar-group > button > span {
+  display: none;
 }
 #shape-toolbar .tool-icon {
-  width: 24px;
-  height: 24px;
-  flex: 0 0 24px;
+  width: 21px;
+  height: 21px;
+  flex: 0 0 21px;
 }
 #shape-toolbar #advanced-toggle {
   margin: 0;
 }
+#shape-toolbar .file-tools {
+  margin-left: auto;
+}
 #shape-toolbar .file-menu {
-  position: relative;
-  width: 88px;
-  flex: 0 0 88px;
+  flex: 0 0 auto;
 }
 #shape-toolbar .file-menu > summary {
+  width: auto;
+  min-width: 76px;
+  padding: 7px 9px;
   cursor: pointer;
   list-style: none;
 }
@@ -1506,9 +1503,7 @@ dialog textarea {
   background: #e2e7f2;
 }
 .file-menu-items {
-  position: absolute;
-  top: 100%;
-  right: 0;
+  position: fixed;
   min-width: 230px;
   padding: 7px;
   background: white;
@@ -1531,8 +1526,20 @@ dialog textarea {
   text-align: left;
 }
 #shape-toolbar .file-menu-items button span {
-  min-height: 0;
   width: auto;
+}
+#tool-tooltip {
+  position: fixed;
+  z-index: 100;
+  max-width: min(300px, calc(100vw - 16px));
+  padding: 7px 10px;
+  border-radius: 7px;
+  background: #29384d;
+  color: white;
+  font-size: 12px;
+  line-height: 17px;
+  pointer-events: none;
+  box-shadow: 0 3px 12px #28344b25;
 }
 .workplane-settings-fields {
   display: grid;
@@ -1584,24 +1591,8 @@ dialog textarea {
 }
 @media (max-width: 760px) {
   #shape-toolbar {
-    padding: 6px;
+    padding: 5px 8px;
     gap: 6px;
-  }
-  #shape-toolbar .toolbar-group {
-    flex: 1 1 auto;
-    padding-right: 4px;
-    gap: 2px;
-  }
-  #shape-toolbar .toolbar-group > button,
-  #shape-toolbar .file-menu > summary {
-    flex-basis: 76px;
-    width: 76px;
-    min-width: 76px;
-    font-size: 12px;
-  }
-  #shape-toolbar .file-menu {
-    width: 76px;
-    flex-basis: 76px;
   }
   .view-navigation button {
     width: 48px;
