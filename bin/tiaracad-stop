@@ -1,0 +1,25 @@
+#!/usr/bin/env bash
+set -e
+PID_FILE="$HOME/.tiaracad.pid"
+PORT_RANGE="4200-4220"
+
+if [ -f "$PID_FILE" ]; then
+  read -r PID PORT < "$PID_FILE"
+  if kill -0 "$PID" 2>/dev/null; then
+    kill "$PID"
+    echo "Stopped tiaracad on port $PORT (pid $PID)"
+    exit 0
+  fi
+  rm -f "$PID_FILE"
+fi
+
+STOPPED=0
+for PID in $(lsof -ti "tcp:$PORT_RANGE" -sTCP:LISTEN 2>/dev/null | sort -u); do
+  if ps -o command= -p "$PID" | grep -qi 'tiaracad'; then
+    kill "$PID"
+    echo "Stopped tiaracad (pid $PID)"
+    STOPPED=1
+  fi
+done
+
+[ "$STOPPED" -eq 1 ] || echo "tiaracad is not running"

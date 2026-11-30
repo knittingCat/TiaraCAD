@@ -1,0 +1,97 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>TiaraCAD</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+<script type="importmap">
+{ "imports": { "three": "/vendor/three.module.js", "orbit": "/vendor/OrbitControls.js" } }
+</script>
+</head>
+<body class="mode-solid">
+<header id="appbar">
+  <div class="logo">TiaraCAD</div>
+  <button id="btn-new" title="New design">New</button>
+  <button id="btn-open" title="Open a .tiara file">Open</button>
+  <button id="btn-save" title="Save as .tiara file">Save</button>
+  <button id="btn-stl" title="Export visible bodies as STL">Export STL</button>
+  <span class="sep"></span>
+  <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
+  <button id="btn-redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
+  <input type="file" id="file-open" accept=".tiara,.json" hidden>
+</header>
+
+<nav id="toolbar">
+  <div class="tabs"><span class="tab on" id="tab-label">SOLID</span></div>
+  <div class="tools solid-tools">
+    <div class="group">
+      <div class="buttons">
+        <button class="tool" id="t-sketch" title="Create Sketch (S)">
+          <svg viewBox="0 0 32 32"><rect x="5" y="9" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2" stroke-dasharray="3 2"/><path d="M20 14l8-8 3 3-8 8-4 1z" fill="currentColor"/></svg>
+          <span>Create Sketch</span>
+        </button>
+        <button class="tool" id="t-extrude" title="Extrude (E)">
+          <svg viewBox="0 0 32 32"><path d="M6 24l10 4 10-4V12L16 8 6 12z" fill="#cfd8e3" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/><path d="M6 12l10 4 10-4M16 16v12" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M16 1l-4 5h8z" fill="currentColor"/><path d="M16 5v5" stroke="currentColor" stroke-width="2"/></svg>
+          <span>Extrude</span>
+        </button>
+        <button class="tool" id="t-revolve" title="Revolve">
+          <svg viewBox="0 0 32 32"><path d="M16 3v26" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/><path d="M16 7c8 0 12 3 12 9s-4 9-12 9z" fill="#cfd8e3" stroke="currentColor" stroke-width="1.6"/><path d="M16 7c-3 0-5 3-5 9s2 9 5 9" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M26 6l3 5-5 0z" fill="currentColor"/></svg>
+          <span>Revolve</span>
+        </button>
+      </div>
+      <div class="label">CREATE</div>
+    </div>
+  </div>
+  <div class="tools sketch-tools">
+    <div class="group">
+      <div class="buttons">
+        <button class="tool" id="s-select" data-tool="select" title="Select (V)"><svg viewBox="0 0 32 32"><path d="M8 4l16 12-7 1.5 4 8-3 1.5-4-8-6 4z" fill="currentColor"/></svg><span>Select</span></button>
+        <button class="tool" id="s-line" data-tool="line" title="Line (L)"><svg viewBox="0 0 32 32"><path d="M5 26L27 6" stroke="currentColor" stroke-width="2.4"/><circle cx="5" cy="26" r="3" fill="currentColor"/><circle cx="27" cy="6" r="3" fill="currentColor"/></svg><span>Line</span></button>
+        <button class="tool" id="s-rect" data-tool="rect" title="Rectangle (R)"><svg viewBox="0 0 32 32"><rect x="5" y="8" width="22" height="16" fill="none" stroke="currentColor" stroke-width="2.4"/></svg><span>Rectangle</span></button>
+        <button class="tool" id="s-circle" data-tool="circle" title="Circle (C)"><svg viewBox="0 0 32 32"><circle cx="16" cy="16" r="11" fill="none" stroke="currentColor" stroke-width="2.4"/><circle cx="16" cy="16" r="2" fill="currentColor"/></svg><span>Circle</span></button>
+      </div>
+      <div class="label">CREATE</div>
+    </div>
+    <div class="group">
+      <div class="buttons">
+        <button class="tool" id="s-construction" title="Toggle construction (X)"><svg viewBox="0 0 32 32"><path d="M5 26L27 6" stroke="currentColor" stroke-width="2.4" stroke-dasharray="4 3"/></svg><span>Construction</span></button>
+        <button class="tool" id="s-delete" title="Delete selection (Del)"><svg viewBox="0 0 32 32"><path d="M8 8l16 16M24 8L8 24" stroke="currentColor" stroke-width="2.6"/></svg><span>Delete</span></button>
+      </div>
+      <div class="label">MODIFY</div>
+    </div>
+    <div class="group">
+      <div class="buttons">
+        <button class="tool finish" id="s-finish" title="Finish Sketch (Enter)"><svg viewBox="0 0 32 32"><path d="M6 17l7 7 13-15" fill="none" stroke="#1a8f3c" stroke-width="3.4"/></svg><span>Finish Sketch</span></button>
+      </div>
+      <div class="label">FINISH</div>
+    </div>
+  </div>
+</nav>
+
+<main id="main">
+  <aside id="browser">
+    <div class="b-title">BROWSER</div>
+    <div id="tree"></div>
+  </aside>
+  <section id="viewport">
+    <canvas id="view"></canvas>
+    <div id="viewctl">
+      <button data-view="home" title="Home view">Home</button>
+      <button data-view="front">Front</button>
+      <button data-view="top">Top</button>
+      <button data-view="right">Right</button>
+    </div>
+    <div id="dim" hidden></div>
+    <div id="dialog" hidden></div>
+    <div id="hint"></div>
+  </section>
+</main>
+
+<footer id="timeline"><span class="tl-label">TIMELINE</span><div id="tl-items"></div></footer>
+<div id="status"><span id="status-msg"></span><span id="status-pos"></span></div>
+
+<script type="module" src="js/app.js"></script>
+</body>
+</html>

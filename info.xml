@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<tlib version="1">
+  <package name="tiaracad" version="0.1.0">
+    <requires>
+      <tool name="node"/>
+      <tool name="lsof"/>
+    </requires>
+    <commands>
+      <command name="tiaracad" language="shell" source="bin/tiaracad"/>
+      <command name="tiaracad-stop" language="shell" source="bin/tiaracad-stop"/>
+    </commands>
+  </package>
+</tlib>
