@@ -1238,20 +1238,20 @@ function renderDialog() {
   const d = $('#dialog');
   d.hidden = false;
   const title = { extrude: 'EXTRUDE', revolve: 'REVOLVE', loft: 'FILL DIFFERENCE' }[op.type];
-  const fields = {
-    extrude: `
+  const fields = { // functions, so only the active tool's fields are built
+    extrude: () => `
       <label>Distance</label><input id="d-dist" type="number" step="any" value="${op.distance}">
       <label>Direction</label>
       <select id="d-dir"><option value="one"${op.symmetric ? '' : ' selected'}>One side</option><option value="sym"${op.symmetric ? ' selected' : ''}>Symmetric</option></select>
       <label>Operation</label><span class="val" id="d-opname">New Body</span>`,
-    revolve: `
+    revolve: () => `
       <label>Axis</label><select id="d-axis">${['x', 'y', 'z'].map((k) => `<option value="${k}"${op.axis.kind === k ? ' selected' : ''}>${k.toUpperCase()} axis</option>`).join('')}</select>
       <label>Angle</label><input id="d-angle" type="number" step="any" min="0" max="360" value="${op.angle}">
       <label>Operation</label><span class="val">New Body</span>`,
-    loft: `
+    loft: () => `
       <label>Operation</label>
       <select id="d-loftop"><option value="fill"${op.op === 'fill' ? ' selected' : ''}>Fill (new body)</option><option value="difference"${op.op === 'difference' ? ' selected' : ''}>Difference (cut)</option></select>`,
-  }[op.type];
+  }[op.type]();
   d.innerHTML = `
     <h3>${title}${op.editing ? ' (EDIT)' : ''}</h3>
     <div class="rows">
