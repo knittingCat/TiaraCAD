@@ -4,7 +4,7 @@ import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import {
   frameFromNormal, frameMatrix, toWorld, toLocal, entityPolyline, distToEntity,
   computeProfiles, profileAt, extrudeGeometry, revolveGeometry, coplanarTriangles,
-  computePlanarFlags, projectEntities, weldTJunctions, featureEdges, loftGeometry,
+  computePlanarFlags, projectEntities, weldTJunctions, featureEdges, loftGeometry, translateGeometry,
 } from './geometry.js';
 import { METRIC, holeTool, screwGeometry } from './fasteners.js';
 import { FONTS, DEFAULT_FONT, fontIfReady, textProfiles } from './text.js';
@@ -126,6 +126,7 @@ function restore(i) {
   } else if (mode === 'op') cancelOp();
   else if (mode === 'project') cancelProject();
   else if (mode === 'place') cancelPlace();
+  else if (mode === 'move') cancelMove();
   afterDocChange();
 }
 
@@ -292,7 +293,13 @@ function afterDocChange() {
   const bodies = []; // { fid, geometry }; cuts edit earlier bodies in place
   for (const f of doc.features) {
     try {
-      if (isCut(f)) {
+      if (f.type === 'move') {
+        // while a move is being edited its bodies are shown unmoved, and the preview shows the new position
+        const live = !(mv && mv.editing === f.id);
+        const hit = bodies.filter((b) => b.geometry && f.targets.includes(b.fid));
+        if (!hit.length) featureErrors.set(f.id, 'The bodies to move no longer exist');
+        else if (live) hit.forEach((b) => (b.geometry = translateGeometry(b.geometry, f.offset)));
+      } else if (isCut(f)) {
         const boxes = bodies.filter((b) => b.geometry).map((b) => b.geometry.boundingBox);
         if (!applyCut(bodies, featureGeometry(f, boxes))) featureErrors.set(f.id, `${f.type === 'hole' ? 'Hole' : 'Cut'} does not touch any body`);
       } else bodies.push({ fid: f.id, geometry: featureGeometry(f) });
@@ -316,6 +323,7 @@ function afterDocChange() {
   $('#btn-undo').disabled = hi <= 0;
   $('#btn-redo').disabled = hi >= hist.length - 1;
   if (mode === 'op') updatePreview();
+  else if (mode === 'move') updateMovePreview();
 }
 
 const lineMat = (color, extra = {}) => new THREE.LineBasicMaterial({ color, ...extra });
@@ -494,6 +502,7 @@ function setMode(m) {
   $('#t-hole').classList.toggle('active', m === 'place' && pl.type === 'hole');
   $('#t-screw').classList.toggle('active', m === 'place' && pl.type === 'screw');
   $('#t-text').classList.toggle('active', m === 'place' && pl.type === 'text');
+  $('#t-move').classList.toggle('active', m === 'move');
   planeMeshes.forEach((p) => (p.visible = m === 'pickPlane' || (m === 'place' && pl.type === 'text')));
   snapMarker.visible = false;
   ground.visible = m !== 'sketch';
@@ -515,6 +524,7 @@ const HINTS = {
   pickPlane: 'Pick an origin plane or a flat face to sketch on. Esc cancels.',
   op: 'Click profiles to select them. A negative distance cuts. Enter confirms, Esc cancels.',
   project: 'Pick the sketch (list, or click it) and click a flat face to project onto. Default is the top face. Enter confirms.',
+  move: 'Click the bodies to move (Shift-click adds), then type how far to move them. Enter confirms.',
   place: 'Click a flat face to place it there, then adjust the size and position. Enter confirms.',
   loft: 'Click two profiles (in different sketches). Fill makes a new body, Difference cuts it out of existing bodies.',
   line: 'Line: click points, or click then type a length and press Enter. Enter or Esc ends the chain.',
@@ -1166,6 +1176,100 @@ function applyPlace() {
   setTimeout(commit, 20);
 }
 
+// ======================================================================
+// Move: shift bodies by an offset
+// ======================================================================
+let mv = null; // { sel: [feature ids of the bodies], offset: [x, y, z] in mm, editing: feature id | null }
+
+function openMove(feature) {
+  if (mode !== 'idle') return;
+  const wanted = feature ? feature.targets : selFeatures.size ? [...selFeatures] : selected && selected.kind === 'feature' ? [selected.id] : [];
+  mv = { sel: wanted.filter((id) => bodyMeshes.has(id)), offset: feature ? feature.offset.slice() : [0, 0, 0], editing: feature ? feature.id : null };
+  setMode('move');
+  if (feature) afterDocChange(); // rebuild with this move left out so the bodies show where they were
+  renderMoveDialog();
+  updateMovePreview();
+}
+
+function cancelMove() {
+  mv = null;
+  gTemp.clear();
+  $('#dialog').hidden = true;
+  setMode('idle');
+  afterDocChange();
+}
+
+function renderMoveDialog() {
+  const d = $('#dialog');
+  d.hidden = false;
+  d.innerHTML = `
+    <h3>MOVE${mv.editing ? ' (EDIT)' : ''}</h3>
+    <div class="rows">
+      <label>Bodies</label><span class="val" id="m-sel"></span>
+      <label>X, right (${unit})</label><input id="m-x" type="number" step="any" value="${fmtU(mv.offset[0])}">
+      <label>Y, up (${unit})</label><input id="m-y" type="number" step="any" value="${fmtU(mv.offset[1])}">
+      <label>Z, toward you (${unit})</label><input id="m-z" type="number" step="any" value="${fmtU(mv.offset[2])}">
+      <div class="err" id="m-err"></div>
+    </div>
+    <div class="actions"><button id="m-cancel">Cancel</button><button id="m-ok" class="ok">OK</button></div>`;
+  ['x', 'y', 'z'].forEach((k, i) => $('#m-' + k).addEventListener('input', (e) => { mv.offset[i] = fromU(parseFloat(e.target.value) || 0); updateMovePreview(); }));
+  $('#m-cancel').onclick = cancelMove;
+  $('#m-ok').onclick = applyMove;
+  d.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyMove(); } }));
+}
+
+function updateMovePreview() {
+  if (!mv) return;
+  gTemp.clear();
+  for (const [id, mesh] of bodyMeshes) {
+    const moving = mv.sel.includes(id);
+    mesh.visible = !featureById(id).hidden && !moving;
+    if (moving) {
+      const ghost = new THREE.Mesh(mesh.geometry, previewMat);
+      ghost.position.set(...mv.offset);
+      gTemp.add(ghost);
+    }
+  }
+  const err = !mv.sel.length ? 'Click the bodies to move (Shift-click adds more)' : mv.offset.every((v) => v === 0) ? 'Enter how far to move' : '';
+  $('#m-sel').textContent = `${mv.sel.length} selected`;
+  $('#m-err').textContent = err;
+  $('#m-ok').disabled = !!err;
+}
+
+function moveClick(ev) {
+  setRay(ev);
+  const meshes = [...bodyMeshes].filter(([id]) => !featureById(id).hidden).map(([, m]) => m);
+  const hit = raycaster.intersectObjects(meshes, false)[0];
+  if (!hit) { if (!ev.shiftKey) { mv.sel = []; updateMovePreview(); } return; }
+  const id = hit.object.userData.featureId;
+  const at = mv.sel.indexOf(id);
+  if (at >= 0) mv.sel.splice(at, 1);
+  else if (ev.shiftKey) mv.sel.push(id);
+  else mv.sel = [id];
+  updateMovePreview();
+}
+
+function applyMove() {
+  if (!mv || !mv.sel.length || mv.offset.every((v) => v === 0)) return;
+  let f;
+  if (mv.editing) {
+    f = featureById(mv.editing);
+    f.targets = mv.sel.slice();
+    f.offset = mv.offset.slice();
+  } else {
+    doc.counters.move = (doc.counters.move || 0) + 1;
+    f = { id: newId(), name: 'Move' + doc.counters.move, type: 'move', targets: mv.sel.slice(), offset: mv.offset.slice(), profiles: [], hidden: false };
+    doc.features.push(f);
+    doc.timeline.push({ kind: 'feature', id: f.id });
+  }
+  selected = { kind: 'feature', id: f.id };
+  mv = null;
+  gTemp.clear();
+  $('#dialog').hidden = true;
+  setMode('idle');
+  commit();
+}
+
 function flash(msg) { $('#status-msg').textContent = msg; }
 
 function toggleHideSelected() {
@@ -1173,7 +1277,7 @@ function toggleHideSelected() {
   const items = selFeatures.size
     ? [...selFeatures].map(featureById)
     : [selected.kind === 'sketch' ? sketchById(selected.id) : featureById(selected.id)];
-  const targets = items.filter((it) => it && !(it.type && isCut(it)));
+  const targets = items.filter((it) => it && !(it.type && (isCut(it) || it.type === 'move')));
   if (!targets.length) { flash('A cut or hole has no body of its own to hide.'); return; }
   const hide = targets.some((it) => !it.hidden);
   targets.forEach((it) => (it.hidden = hide));
@@ -1384,8 +1488,8 @@ function renderTree() {
   doc.features.forEach((f) => {
     const sel = selected && selected.kind === 'feature' && selected.id === f.id;
     const err = featureErrors.get(f.id);
-    const cut = isCut(f);
-    const label = cut ? `${f.name} (${f.type === 'hole' ? 'hole' : 'cut'})` : `Body${++bodyNo} (${f.name})`;
+    const cut = isCut(f) || f.type === 'move'; // these have no body of their own
+    const label = cut ? `${f.name} (${{ hole: 'hole', move: 'move' }[f.type] || 'cut'})` : `Body${++bodyNo} (${f.name})`;
     const eye = cut ? '<span class="eye"></span>' : `<button class="eye${f.hidden ? ' off' : ''}" data-act="eye-f" title="Show/hide">&#9673;</button>`;
     row(`child${sel ? ' sel' : ''}`, `${eye}<span class="name${f.hidden ? ' off' : ''}${err ? ' err' : ''}" title="${esc(err || label)}">${esc(label)}</span><button class="del" data-act="del-f" title="Delete">&#10005;</button>`, `data-kind="feature" data-id="${f.id}"`);
   });
@@ -1403,12 +1507,20 @@ function renderTimeline() {
   }).join('');
 }
 
+// Highlights the selected rows without rebuilding the lists, so a double-click on a row still lands on the same element.
+function markSelection() {
+  document.querySelectorAll('#tree [data-id], #tl-items [data-id]').forEach((el) => {
+    const id = Number(el.dataset.id);
+    const on = (selected && selected.kind === el.dataset.kind && selected.id === id) || (el.dataset.kind === 'feature' && selFeatures.has(id));
+    el.classList.toggle('sel', !!on);
+  });
+}
+
 function select(kind, id) {
   selFeatures.clear();
   selected = { kind, id };
   refreshSelectionHighlight();
-  renderTree();
-  renderTimeline();
+  markSelection();
 }
 
 function editItem(kind, id) {
@@ -1416,7 +1528,8 @@ function editItem(kind, id) {
   if (kind === 'sketch') startSketch(sketchById(id));
   else {
     const f = featureById(id);
-    if (f && (f.type === 'hole' || f.type === 'screw' || f.type === 'text')) openPlace(f.type, f);
+    if (f && f.type === 'move') openMove(f);
+    else if (f && (f.type === 'hole' || f.type === 'screw' || f.type === 'text')) openPlace(f.type, f);
     else if (f && f.type !== 'import') openOp(f.type, f);
   }
 }
@@ -1538,6 +1651,7 @@ canvas.addEventListener('pointerup', (ev) => {
   } else if (mode === 'op') opClick(ev);
   else if (mode === 'project') projectClick(ev);
   else if (mode === 'place') placeClick(ev);
+  else if (mode === 'move') moveClick(ev);
   else if (mode === 'idle') {
     setRay(ev);
     const hit = raycaster.intersectObjects([...bodyMeshes.values()].filter((m) => m.visible), false)[0];
@@ -1569,6 +1683,7 @@ $('#t-loft').onclick = () => openOp('loft');
 $('#t-hole').onclick = () => openPlace('hole');
 $('#t-screw').onclick = () => openPlace('screw');
 $('#t-text').onclick = () => openPlace('text');
+$('#t-move').onclick = () => (mode === 'move' ? cancelMove() : openMove());
 document.querySelectorAll('.sketch-tools [data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
 $('#s-construction').onclick = toggleConstruction;
 $('#s-delete').onclick = deleteSelectedEntities;
@@ -1581,6 +1696,7 @@ $('#unit').addEventListener('change', (e) => {
   gridKey = '';
   if (mode === 'op') { renderDialog(); updatePreview(); }
   else if (mode === 'place') { renderPlaceDialog(); updatePlacePreview(); }
+  else if (mode === 'move') { renderMoveDialog(); updateMovePreview(); }
   flash(`Units: ${unit}`);
   e.target.blur();
 });
@@ -1614,6 +1730,7 @@ window.addEventListener('keydown', (ev) => {
     if (mode === 'op') cancelOp();
     else if (mode === 'project') cancelProject();
     else if (mode === 'place') cancelPlace();
+    else if (mode === 'move') cancelMove();
     else if (mode === 'pickPlane') { hoverClear(); setMode('idle'); }
     else if (mode === 'sketch') {
       if (draw) cancelDrawing();
@@ -1626,6 +1743,7 @@ window.addEventListener('keydown', (ev) => {
     if (mode === 'op') { applyOp(); ev.preventDefault(); }
     else if (mode === 'project') { applyProject(); ev.preventDefault(); }
     else if (mode === 'place') { applyPlace(); ev.preventDefault(); }
+    else if (mode === 'move') { applyMove(); ev.preventDefault(); }
     else if (mode === 'sketch') { draw ? cancelDrawing() : finishSketch(); ev.preventDefault(); }
     return;
   }
@@ -1646,6 +1764,7 @@ window.addEventListener('keydown', (ev) => {
     else if (k === 'l') openOp('loft');
     else if (k === 'o') openPlace('hole');
     else if (k === 't') openPlace('text');
+    else if (k === 'm') openMove();
     else if (k === 'h') toggleHideSelected();
     else if (ev.key === 'Delete' || ev.key === 'Backspace') {
       if (selected && selected.kind === 'feature') deleteFeature(selected.id);
@@ -1954,6 +2073,7 @@ window.tiara = {
   cameraDir: () => camera.position.clone().sub(controls.target).normalize().toArray(),
   hoverNormal: () => (hoverPlane ? hoverPlane.frame.n : null),
   load: (text) => { loadDoc(text); },
+  boxes: () => [...bodyMeshes.values()].map((m) => [m.geometry.boundingBox.min, m.geometry.boundingBox.max].map((v) => v.toArray().map((x) => +x.toFixed(2)))),
   volumes: () => [...bodyMeshes.values()].map((m) => {
     const p = m.geometry.attributes.position.array;
     let v = 0;

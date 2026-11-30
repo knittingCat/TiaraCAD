@@ -48,6 +48,9 @@ Copies a sketch onto a face as a **new sketch**. By default it goes on the top f
 ### Units
 The **Units** menu in the top bar switches between mm, cm, m and in. It changes what you see and type: sketch readouts, typed dimensions, the grid (steps of 0.1 in, 1 cm and so on), and every length in the dialogs. Designs are always stored in millimetres, so switching never changes a model. STEP exports are millimetres. Thread sizes stay metric (M6 is 6 mm). The choice is remembered in the browser.
 
+### Move (`M`)
+Moves bodies. Select them first (click, or drag a box), then press `M` or click Move; or start Move and click the bodies (Shift-click adds more). Type how far to move along X (right), Y (up) and Z (toward you), in the current units. The moved bodies preview in blue. Move is a timeline feature: double-click it to change the offset, delete it to put the bodies back. Sketches stay where they are; only bodies move.
+
 ### Hide (`H`)
 Hides or shows the selected body or sketch. The eye icons in the browser do the same.
 

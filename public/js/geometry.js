@@ -410,6 +410,19 @@ export function revolveGeometry(items, axis, angleDeg) {
   return b.geometry();
 }
 
+// A copy of the geometry moved by `offset` ([x, y, z] in mm). Normals and flat-face flags carry over.
+export function translateGeometry(g, offset) {
+  const pos = g.attributes.position.array.slice();
+  for (let i = 0; i < pos.length; i++) pos[i] += offset[i % 3];
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', g.attributes.normal.clone());
+  if (g.userData.planar) out.userData.planar = g.userData.planar;
+  out.computeBoundingBox();
+  out.computeBoundingSphere();
+  return out;
+}
+
 // Closed loop of 2D points resampled to n points of equal arc length.
 function resampleLoop(pts, n) {
   const m = pts.length;
