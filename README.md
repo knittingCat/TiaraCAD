@@ -28,7 +28,7 @@ From a checkout: `node server.js` (no npm dependencies; `NO_OPEN=1` skips openin
 - Closed loops become profiles, including crossing lines and shapes inside shapes (the inner one becomes a hole). Circles that cross lines are not split yet.
 
 ### Extrude (`E`)
-Click one or more profiles, set a distance and a direction (one side or symmetric). A positive distance makes a new body. **A negative distance cuts**: it erases material from every body the shape passes through. The preview turns red and the operation reads "Cut".
+Click one or more profiles, **or any flat face of any body** (the top of text, the top and sides of a screw's hex head, the faces of a box). The face under the cursor highlights, and clicking it again deselects it. Set a distance and a direction (one side or symmetric). A face extrudes along its outward normal, so a positive distance builds a new body standing on the face and a negative distance cuts into the bodies behind it. Curved surfaces (a screw's thread, a cylinder wall) can't be picked. The picked face is copied into the feature, so it does not follow later changes to the body. A positive distance makes a new body. **A negative distance cuts**: it erases material from every body the shape passes through. The preview turns red and the operation reads "Cut".
 
 ### Revolve
 Click a profile, pick the **X, Y or Z axis** and set the angle. The axis has to lie in the sketch's plane, so use a sketch on an origin plane that contains it (Front has X and Y, Top has X and Z, Right has Y and Z). The profile must stay on one side of the axis.
@@ -41,6 +41,9 @@ Click a flat face, pick an ISO metric size (M2 to M12), and adjust depth or posi
 
 ### Text (`T`)
 Click a flat face or an origin plane, type the text, pick a **font** (nine bundled ones: Helvetiker, Optimer and Droid in sans, serif, bold and mono), set the letter height, and set the **distance** like in Extrude. A positive distance raises the text as a new body; a **negative distance engraves** it into the bodies below. The position is the centre of the text. System fonts aren't available, only the bundled ones.
+
+### Import SVG
+Click Import SVG, choose an `.svg` file, then click a flat face or an origin plane and set the width (the height follows the drawing's proportions). The shapes arrive as an ordinary sketch of lines, with curves split into short segments, so you can extrude the shaded shapes, edit them, or project them. Strokes and fills both import as outlines, closed shapes become profiles, and shapes inside shapes become holes. Files over 4000 segments are refused: simplify them first.
 
 ### Project (`P`)
 Copies a sketch onto a face as a **new sketch**. By default it goes on the top face of the object. Choose the source sketch in the list (or click it) and click another flat face to project there instead. The copy is independent of the original.

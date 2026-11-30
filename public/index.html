@@ -26,6 +26,7 @@
     <select id="unit"><option value="mm">mm</option><option value="cm">cm</option><option value="m">m</option><option value="in">in</option></select>
   </label>
   <input type="file" id="file-open" accept=".tiara,.json,.step,.stp" hidden>
+  <input type="file" id="file-svg" accept=".svg,image/svg+xml" hidden>
 </header>
 
 <nav id="toolbar">
@@ -52,6 +53,10 @@
         <button class="tool" id="t-text" title="Text: raised or engraved, pick the font and distance (T)">
           <svg viewBox="0 0 32 32"><path d="M6 8h20M16 8v18M12 26h8" fill="none" stroke="currentColor" stroke-width="3"/></svg>
           <span>Text</span>
+        </button>
+        <button class="tool" id="t-svg" title="Import an SVG drawing as a sketch you can extrude">
+          <svg viewBox="0 0 32 32"><path d="M16 3v15m-5-5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 20v7h22v-7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 24c2-3 4 3 6 0s4 3 6 0" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+          <span>Import SVG</span>
         </button>
         <button class="tool" id="t-project" title="Project a sketch onto the top of the object (P)">
           <svg viewBox="0 0 32 32"><rect x="6" y="18" width="20" height="9" fill="#cfd8e3" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 12v5m-3-2l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>

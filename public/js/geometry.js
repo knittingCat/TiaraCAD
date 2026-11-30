@@ -410,6 +410,115 @@ export function revolveGeometry(items, axis, angleDeg) {
   return b.geometry();
 }
 
+// The connected flat face that contains triangle `tri`, as profiles in the face's own frame
+// (so it can be extruded like a sketch profile). Returns { frame, profiles } or null for a curved or empty face.
+export function facePatch(geometry, tri) {
+  const pos = geometry.attributes.position.array, planar = geometry.userData.planar;
+  const tn = triNormals(geometry);
+  const n0 = [tn[tri * 3], tn[tri * 3 + 1], tn[tri * 3 + 2]];
+  if ((planar && !planar[tri]) || (!n0[0] && !n0[1] && !n0[2])) return null;
+  const d0 = n0[0] * pos[tri * 9] + n0[1] * pos[tri * 9 + 1] + n0[2] * pos[tri * 9 + 2];
+  const flat = (t) => {
+    if (planar && !planar[t]) return false;
+    if (tn[t * 3] * n0[0] + tn[t * 3 + 1] * n0[1] + tn[t * 3 + 2] * n0[2] < 0.9999) return false;
+    for (let k = 0; k < 3; k++) {
+      const i = t * 9 + k * 3;
+      if (Math.abs(n0[0] * pos[i] + n0[1] * pos[i + 1] + n0[2] * pos[i + 2] - d0) > 1e-4) return false;
+    }
+    return true;
+  };
+  const Q = 1e3;
+  const key = (i) => `${Math.round(pos[i] * Q)},${Math.round(pos[i + 1] * Q)},${Math.round(pos[i + 2] * Q)}`;
+  const count = pos.length / 9;
+  const edgeTris = new Map(); // undirected edge -> coplanar triangles on it
+  for (let t = 0; t < count; t++) {
+    if (!flat(t)) continue;
+    for (let k = 0; k < 3; k++) {
+      const a = key(t * 9 + k * 3), b = key(t * 9 + ((k + 1) % 3) * 3);
+      const ek = a < b ? a + '|' + b : b + '|' + a;
+      if (!edgeTris.has(ek)) edgeTris.set(ek, []);
+      edgeTris.get(ek).push(t);
+    }
+  }
+  // grow the region from the clicked triangle across shared edges
+  const region = new Set([tri]);
+  const queue = [tri];
+  while (queue.length) {
+    const t = queue.pop();
+    for (let k = 0; k < 3; k++) {
+      const a = key(t * 9 + k * 3), b = key(t * 9 + ((k + 1) % 3) * 3);
+      for (const u of edgeTris.get(a < b ? a + '|' + b : b + '|' + a) || []) if (!region.has(u)) { region.add(u); queue.push(u); }
+    }
+  }
+  // boundary = directed edges whose reverse is not in the region
+  const dir = new Map();
+  const pt = new Map();
+  for (const t of region) {
+    for (let k = 0; k < 3; k++) {
+      const i = t * 9 + k * 3, j = t * 9 + ((k + 1) % 3) * 3;
+      const a = key(i), b = key(j);
+      pt.set(a, [pos[i], pos[i + 1], pos[i + 2]]);
+      pt.set(b, [pos[j], pos[j + 1], pos[j + 2]]);
+      dir.set(a + '>' + b, [a, b]);
+    }
+  }
+  const out = new Map();
+  for (const [a, b] of dir.values()) {
+    if (dir.has(b + '>' + a)) continue;
+    if (!out.has(a)) out.set(a, []);
+    out.get(a).push(b);
+  }
+  const frame = frameFromNormal(n0, [pos[tri * 9], pos[tri * 9 + 1], pos[tri * 9 + 2]]);
+  const loops = [];
+  const used = new Set();
+  for (const [start, nexts] of out) {
+    for (const first of nexts) {
+      if (used.has(start + '>' + first)) continue;
+      const ring = [];
+      let a = start, b = first;
+      while (!used.has(a + '>' + b)) {
+        used.add(a + '>' + b);
+        ring.push(toLocal(frame, pt.get(a)));
+        a = b;
+        const options = (out.get(a) || []).filter((c) => !used.has(a + '>' + c));
+        if (!options.length) break;
+        b = options[0];
+      }
+      if (ring.length >= 3) loops.push(ring);
+    }
+  }
+  // drop collinear points (the boolean step leaves many), then work out which edges are curved
+  const tidy = (ring) => {
+    let pts = ring;
+    for (let changed = true; changed && pts.length > 3; ) {
+      changed = false;
+      for (let i = 0; i < pts.length && pts.length > 3; i++) {
+        const p = pts[(i - 1 + pts.length) % pts.length], q = pts[i], r = pts[(i + 1) % pts.length];
+        const cr = (q[0] - p[0]) * (r[1] - q[1]) - (q[1] - p[1]) * (r[0] - q[0]);
+        const l = Math.hypot(q[0] - p[0], q[1] - p[1]) * Math.hypot(r[0] - q[0], r[1] - q[1]);
+        if (l > 0 && Math.abs(cr) / l < 1e-4 && (q[0] - p[0]) * (r[0] - q[0]) + (q[1] - p[1]) * (r[1] - q[1]) > 0) { pts = pts.filter((_, k) => k !== i); changed = true; break; }
+      }
+    }
+    const n = pts.length;
+    const d = pts.map((p, i) => {
+      const q = pts[(i + 1) % n];
+      const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+      return [(q[0] - p[0]) / l, (q[1] - p[1]) / l];
+    });
+    const gentle = (a, b) => a[0] * b[0] + a[1] * b[1] > Math.cos((35 * Math.PI) / 180);
+    return { pts, smooth: d.map((v, i) => gentle(d[(i - 1 + n) % n], v) && gentle(v, d[(i + 1) % n])) };
+  };
+  const outers = [], holes = [];
+  for (const ring of loops) (signedArea(ring) > 0 ? outers : holes).push(tidy(ring));
+  if (!outers.length) return null;
+  const profiles = outers.map((outer) => ({ outer, holes: [], area: signedArea(outer.pts) }));
+  for (const h of holes) {
+    const host = profiles.find((p) => pointInPoly(h.pts[0], p.outer.pts));
+    if (host) host.holes.push(h);
+  }
+  return { frame, profiles, tris: [...region] };
+}
+
 // A copy of the geometry moved by `offset` ([x, y, z] in mm). Normals and flat-face flags carry over.
 export function translateGeometry(g, offset) {
   const pos = g.attributes.position.array.slice();

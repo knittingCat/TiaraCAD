@@ -4,10 +4,11 @@ import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import {
   frameFromNormal, frameMatrix, toWorld, toLocal, entityPolyline, distToEntity,
   computeProfiles, profileAt, extrudeGeometry, revolveGeometry, coplanarTriangles,
-  computePlanarFlags, projectEntities, weldTJunctions, featureEdges, loftGeometry, translateGeometry,
+  computePlanarFlags, projectEntities, weldTJunctions, featureEdges, loftGeometry, translateGeometry, facePatch, inProfile,
 } from './geometry.js';
 import { METRIC, holeTool, screwGeometry } from './fasteners.js';
 import { FONTS, DEFAULT_FONT, fontIfReady, textProfiles } from './text.js';
+import { parseSvg, svgEntities, svgHeightFor } from './svg.js';
 import { buildStep } from './step.js';
 
 const $ = (s) => document.querySelector(s);
@@ -46,9 +47,10 @@ const gBodies = new THREE.Group();
 const gSketches = new THREE.Group();
 const gTemp = new THREE.Group();
 const gDraw = new THREE.Group();
+const gHover = new THREE.Group(); // highlight of the body face under the cursor
 const gGrid = new THREE.Group();
 const gOrigin = new THREE.Group();
-scene.add(gGrid, gOrigin, gBodies, gSketches, gTemp, gDraw);
+scene.add(gGrid, gOrigin, gBodies, gSketches, gTemp, gDraw, gHover);
 
 const bodyMat = new THREE.MeshStandardMaterial({ color: 0xb9c5d3, metalness: 0.15, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x27303a });
@@ -164,6 +166,8 @@ function resolveProfiles(f) {
     seen.add(sk.id + ':' + idx);
     items.push({ profile: profs[idx], frame: sk.frame, sk });
   }
+  // flat faces of bodies picked in Extrude are stored with the feature as ready-made profiles
+  for (const patch of f.faces || []) for (const profile of patch.profiles) items.push({ profile, frame: patch.frame });
   if (!items.length) throw new Error('No profile selected');
   return items;
 }
@@ -503,7 +507,7 @@ function setMode(m) {
   $('#t-screw').classList.toggle('active', m === 'place' && pl.type === 'screw');
   $('#t-text').classList.toggle('active', m === 'place' && pl.type === 'text');
   $('#t-move').classList.toggle('active', m === 'move');
-  planeMeshes.forEach((p) => (p.visible = m === 'pickPlane' || (m === 'place' && pl.type === 'text')));
+  planeMeshes.forEach((p) => (p.visible = m === 'pickPlane' || (m === 'place' && (pl.type === 'text' || pl.type === 'svg'))));
   snapMarker.visible = false;
   ground.visible = m !== 'sketch';
   gGrid.visible = m === 'sketch';
@@ -522,7 +526,7 @@ function setNavigation() {
 const HINTS = {
   idle: 'Drag to select. Drag the ViewCube to orbit. Right-drag pans, scroll zooms.',
   pickPlane: 'Pick an origin plane or a flat face to sketch on. Esc cancels.',
-  op: 'Click profiles to select them. A negative distance cuts. Enter confirms, Esc cancels.',
+  op: 'Click sketch profiles, or any flat face of a body (text tops, screw heads, box sides). A negative distance cuts. Enter confirms, Esc cancels.',
   project: 'Pick the sketch (list, or click it) and click a flat face to project onto. Default is the top face. Enter confirms.',
   move: 'Click the bodies to move (Shift-click adds), then type how far to move them. Enter confirms.',
   place: 'Click a flat face to place it there, then adjust the size and position. Enter confirms.',
@@ -1022,7 +1026,7 @@ let pl = null; // { type, editing, face: { frame, geometry?, tri? } | null, cent
 
 function openPlace(type, feature) {
   if (mode !== 'idle') return;
-  pl = { type, editing: null, face: null, center: [0, 0], size: 'M6', threaded: true, depth: defaultLength(), through: false, length: defaultLength() * 1.2, text: 'Text', font: DEFAULT_FONT, height: defaultLength(), distance: defaultLength() / 10, error: '' };
+  pl = { type, editing: null, face: null, center: [0, 0], size: 'M6', threaded: true, depth: defaultLength(), through: false, length: defaultLength() * 1.2, text: 'Text', font: DEFAULT_FONT, height: defaultLength(), distance: defaultLength() / 10, width: defaultLength() * 4, error: '' };
   fontIfReady(DEFAULT_FONT, afterFontLoad);
   if (feature) {
     pl.editing = feature.id;
@@ -1047,6 +1051,7 @@ function cancelPlace() {
 }
 
 function placeFields() {
+  if (pl.type === 'svg') return { type: 'svg', frame: pl.face && pl.face.frame, center: pl.center, width: pl.width };
   if (pl.type === 'text') return { type: 'text', frame: pl.face && pl.face.frame, center: pl.center, text: pl.text, font: pl.font, size: pl.height, distance: pl.distance };
   const m = METRIC[pl.size];
   return { type: pl.type, frame: pl.face && pl.face.frame, center: pl.center, size: pl.size, diameter: m.d, pitch: m.p, threaded: pl.threaded, depth: pl.depth, through: pl.through, length: pl.length };
@@ -1055,10 +1060,14 @@ function placeFields() {
 function renderPlaceDialog() {
   const d = $('#dialog');
   d.hidden = false;
-  const hole = pl.type === 'hole', isText = pl.type === 'text';
+  const hole = pl.type === 'hole', isText = pl.type === 'text', isSvg = pl.type === 'svg';
   const sizes = Object.keys(METRIC).map((k) => `<option value="${k}"${k === pl.size ? ' selected' : ''}>${k} x ${METRIC[k].p}</option>`).join('');
   const fonts = Object.keys(FONTS).map((k) => `<option${k === pl.font ? ' selected' : ''}>${esc(k)}</option>`).join('');
-  const specific = isText
+  const specific = isSvg
+    ? `<label>File</label><span class="val">${esc(svgData.name)}</span>
+       <label>Width (${unit})</label><input id="p-width" type="number" step="any" min="0" value="${fmtU(pl.width)}">
+       <label>Height</label><span class="val" id="p-height-ro"></span>`
+    : isText
     ? `<label>Text</label><input id="p-text" type="text" value="${esc(pl.text)}">
        <label>Font</label><select id="p-font">${fonts}</select>
        <label>Height (${unit})</label><input id="p-height" type="number" step="any" min="0" value="${fmtU(pl.height)}">
@@ -1071,7 +1080,7 @@ function renderPlaceDialog() {
        <label>Through all</label><input id="p-through" type="checkbox"${pl.through ? ' checked' : ''}>`
     : `<label>Length (${unit})</label><input id="p-len" type="number" step="any" min="0" value="${fmtU(pl.length)}">`}`;
   d.innerHTML = `
-    <h3>${{ hole: 'HOLE', screw: 'SCREW', text: 'TEXT' }[pl.type]}${pl.editing ? ' (EDIT)' : ''}</h3>
+    <h3>${{ hole: 'HOLE', screw: 'SCREW', text: 'TEXT', svg: 'IMPORT SVG' }[pl.type]}${pl.editing ? ' (EDIT)' : ''}</h3>
     <div class="rows">
       <label>Face</label><span class="val" id="p-face"></span>
       ${specific}
@@ -1081,7 +1090,9 @@ function renderPlaceDialog() {
     </div>
     <div class="actions"><button id="p-cancel">Cancel</button><button id="p-ok" class="ok">OK</button></div>`;
   const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
-  if (isText) {
+  if (isSvg) {
+    on('#p-width', 'input', (e) => { pl.width = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
+  } else if (isText) {
     on('#p-text', 'input', (e) => { pl.text = e.target.value; updatePlacePreview(); });
     on('#p-font', 'change', (e) => { pl.font = e.target.value; updatePlacePreview(); });
     on('#p-height', 'input', (e) => { pl.height = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
@@ -1104,8 +1115,15 @@ function renderPlaceDialog() {
 function updatePlacePreview() {
   gTemp.clear();
   pl.error = '';
-  if (!pl.face) pl.error = pl.type === 'text' ? 'Click a flat face or an origin plane to place the text' : 'Click a flat face of a body to place it';
-  else {
+  if (!pl.face) pl.error = pl.type === 'text' || pl.type === 'svg' ? `Click a flat face or an origin plane to place the ${pl.type === 'svg' ? 'drawing' : 'text'}` : 'Click a flat face of a body to place it';
+  else if (pl.type === 'svg') {
+    if (!(pl.width > 0)) pl.error = 'Width must be greater than zero';
+    else {
+      const flat = svgEntities(svgData.parsed, pl.width, pl.center).flatMap((e) => [...toWorld(pl.face.frame, ...e.a), ...toWorld(pl.face.frame, ...e.b)]);
+      gTemp.add(lineObject(flat, lineMat(0xff7a00, { depthTest: false })));
+      $('#p-height-ro').textContent = `${fmtU(svgHeightFor(svgData.parsed, pl.width))} ${unit}`;
+    }
+  } else {
     if (pl.face.geometry) gTemp.add(faceHighlight(pl.face.geometry, pl.face.tri).mesh);
     try {
       const boxes = [...bodyMeshes.values()].filter((m) => m.visible).map((m) => m.geometry.boundingBox);
@@ -1134,7 +1152,7 @@ function placeClick(ev) {
   setRay(ev);
   // text can also go on an origin plane; holes and screws need a body face
   const targets = [...bodyMeshes.values()].filter((m) => m.visible);
-  if (pl.type === 'text') targets.push(...planeMeshes);
+  if (pl.type === 'text' || pl.type === 'svg') targets.push(...planeMeshes);
   const hit = raycaster.intersectObjects(targets, false)[0];
   if (!hit) return;
   let frame;
@@ -1156,6 +1174,21 @@ function placeClick(ev) {
 
 function applyPlace() {
   if (!pl || pl.error || !pl.face) return;
+  if (pl.type === 'svg') { // the drawing becomes an ordinary sketch
+    const entities = svgEntities(svgData.parsed, pl.width, pl.center).map((e) => ({ ...e, id: newId() }));
+    doc.counters.sketch++;
+    const sk = { id: newId(), name: 'Sketch' + doc.counters.sketch, frame: pl.face.frame, entities, hidden: false };
+    doc.sketches.push(sk);
+    doc.timeline.push({ kind: 'sketch', id: sk.id });
+    selected = { kind: 'sketch', id: sk.id };
+    pl = null;
+    gTemp.clear();
+    $('#dialog').hidden = true;
+    setMode('idle');
+    flash(`Imported ${entities.length} lines from ${svgData.name}. Use Extrude on the shaded shapes.`);
+    commit();
+    return;
+  }
   const fields = placeFields();
   let f;
   if (pl.editing) {
@@ -1174,6 +1207,20 @@ function applyPlace() {
   setMode('idle');
   flash('Working out the geometry...');
   setTimeout(commit, 20);
+}
+
+// ---- SVG import: choose a file, then place it like text ----
+let svgData = null; // { name, parsed }
+
+async function importSvgFile(file) {
+  if (mode !== 'idle') { alert('Finish the current command first.'); return; }
+  try {
+    svgData = { name: file.name, parsed: parseSvg(await file.text()) };
+  } catch (err) {
+    alert('Could not import that SVG: ' + err.message);
+    return;
+  }
+  openPlace('svg');
 }
 
 // ======================================================================
@@ -1300,10 +1347,11 @@ const cutPreviewMat = new THREE.MeshStandardMaterial({ color: 0xe5484d, transpar
 function openOp(type, feature) {
   if (mode !== 'idle') return;
   const fieldsOf = (src) => (type === 'extrude' ? { distance: src.distance, symmetric: src.symmetric } : type === 'loft' ? { op: src.op } : { angle: src.angle, axis: src.axis });
-  op = { type, sel: [], editing: null, error: '', ...fieldsOf({ distance: defaultLength(), symmetric: false, op: 'fill', angle: 360, axis: { kind: 'y' } }) };
+  op = { type, sel: [], faces: [], editing: null, error: '', ...fieldsOf({ distance: defaultLength(), symmetric: false, op: 'fill', angle: 360, axis: { kind: 'y' } }) };
   if (feature) {
     op.editing = feature.id;
     op.sel = feature.profiles.map((r) => ({ s: r.s, p: r.p.slice() }));
+    op.faces = JSON.parse(JSON.stringify(feature.faces || []));
     Object.assign(op, JSON.parse(JSON.stringify(fieldsOf(feature))));
     const m = bodyMeshes.get(feature.id);
     if (m) m.visible = false;
@@ -1318,14 +1366,15 @@ function cancelOp() {
   if (!op) return;
   op = null;
   gTemp.clear();
+  gHover.clear();
   $('#dialog').hidden = true;
   setMode('idle');
   afterDocChange();
 }
 
 function applyOp() {
-  if (!op || op.error || !op.sel.length) return;
-  const fields = op.type === 'extrude' ? { distance: op.distance, symmetric: op.symmetric } : op.type === 'loft' ? { op: op.op } : { angle: op.angle, axis: op.axis };
+  if (!op || op.error || !(op.sel.length + op.faces.length)) return;
+  const fields = op.type === 'extrude' ? { distance: op.distance, symmetric: op.symmetric, faces: JSON.parse(JSON.stringify(op.faces)) } : op.type === 'loft' ? { op: op.op } : { angle: op.angle, axis: op.axis };
   let f;
   if (op.editing) {
     f = featureById(op.editing);
@@ -1344,6 +1393,7 @@ function applyOp() {
   selected = { kind: 'feature', id: f.id };
   op = null;
   gTemp.clear();
+  gHover.clear();
   $('#dialog').hidden = true;
   setMode('idle');
   commit();
@@ -1391,8 +1441,8 @@ function renderDialog() {
 }
 
 function refreshDialog() {
-  const n = op.sel.length;
-  $('#d-sel').textContent = op.type === 'loft' ? `${n} of 2 selected` : n ? `${n} selected` : 'Select profiles';
+  const n = op.sel.length + op.faces.length;
+  $('#d-sel').textContent = op.type === 'loft' ? `${n} of 2 selected` : n ? `${n} selected` : op.type === 'extrude' ? 'Select profiles or faces' : 'Select profiles';
   if (op.type === 'revolve') $('#d-axis').value = op.axis.kind;
   if (op.type === 'extrude') {
     const cut = isCut({ type: 'extrude', symmetric: op.symmetric, distance: op.distance });
@@ -1412,9 +1462,20 @@ function updatePreview() {
     const ok = validAxes(sketchById(op.sel[0].s));
     if (ok.length && !ok.includes(op.axis.kind)) op.axis = { kind: ok[0] };
   }
-  if (op.sel.length && !(op.type === 'loft' && op.sel.length !== 2)) {
+  if (op.faces.length) { // outline the picked body faces
+    const flat = [];
+    for (const patch of op.faces) {
+      for (const pr of patch.profiles) {
+        for (const L of [pr.outer, ...pr.holes]) {
+          L.pts.forEach((a, i) => { const b = L.pts[(i + 1) % L.pts.length]; flat.push(...toWorld(patch.frame, a[0], a[1]), ...toWorld(patch.frame, b[0], b[1])); });
+        }
+      }
+    }
+    gTemp.add(lineObject(flat, lineMat(0xff7a00, { depthTest: false })));
+  }
+  if (op.sel.length + op.faces.length && !(op.type === 'loft' && op.sel.length !== 2)) {
     try {
-      const f = { type: op.type, profiles: op.sel, distance: op.distance, symmetric: op.symmetric, angle: op.angle, axis: op.axis, op: op.op };
+      const f = { type: op.type, profiles: op.sel, faces: op.faces, distance: op.distance, symmetric: op.symmetric, angle: op.angle, axis: op.axis, op: op.op };
       const geometry = featureGeometry(f);
       const cut = isCut(f);
       gTemp.add(new THREE.Mesh(geometry, cut ? cutPreviewMat : previewMat));
@@ -1437,20 +1498,63 @@ function updatePreview() {
   if ($('#dialog') && !$('#dialog').hidden) refreshDialog();
 }
 
-function opHover(ev) {
+// The nearest thing under the cursor: a sketch profile or, in Extrude only, a flat face of a body.
+function opPick(ev) {
   setRay(ev);
-  const hits = raycaster.intersectObjects(profileEntries.map((e) => e.mesh), false);
-  const next = hits.length ? profileEntries.find((e) => e.mesh === hits[0].object) : null;
+  const pHit = raycaster.intersectObjects(profileEntries.map((e) => e.mesh), false)[0];
+  const bHit = op.type === 'extrude' ? raycaster.intersectObjects([...bodyMeshes.values()].filter((m) => m.visible), false)[0] : null;
+  if (bHit && (!pHit || bHit.distance < pHit.distance - 1e-3)) return { face: bHit };
+  return pHit ? { profile: pHit } : {};
+}
+
+const patchCache = new WeakMap(); // geometry -> Map(triangle -> patch); bodies are rebuilt on every edit, so this never goes stale
+function patchAt(geometry, tri) {
+  if (!patchCache.has(geometry)) patchCache.set(geometry, new Map());
+  const cache = patchCache.get(geometry);
+  if (!cache.has(tri)) cache.set(tri, facePatch(geometry, tri));
+  return cache.get(tri);
+}
+
+function opHover(ev) {
+  const pick = opPick(ev);
+  const next = pick.profile ? profileEntries.find((e) => e.mesh === pick.profile.object) : null;
   if (next !== hoverEntry) {
     hoverEntry = next;
     refreshProfileStyles();
   }
-  canvas.style.cursor = next ? 'pointer' : 'default';
+  gHover.clear();
+  if (pick.face) {
+    const patch = patchAt(pick.face.object.geometry, pick.face.faceIndex);
+    if (patch) {
+      const pos = pick.face.object.geometry.attributes.position.array;
+      const off = new THREE.Vector3(...patch.frame.n).multiplyScalar(0.05);
+      const v = [];
+      for (const t of patch.tris) for (let k = 0; k < 3; k++) v.push(pos[t * 9 + k * 3] + off.x, pos[t * 9 + k * 3 + 1] + off.y, pos[t * 9 + k * 3 + 2] + off.z);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      gHover.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x2f7de1, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })));
+    }
+  }
+  canvas.style.cursor = next || pick.face ? 'pointer' : 'default';
 }
 
 function opClick(ev) {
-  setRay(ev);
-  const hits = raycaster.intersectObjects(profileEntries.map((e) => e.mesh), false);
+  const pick = opPick(ev);
+  if (pick.face) {
+    const patch = patchAt(pick.face.object.geometry, pick.face.faceIndex);
+    if (!patch) { flash('That surface is curved. Pick a flat face.'); return; }
+    const P = pick.face.point.toArray();
+    const at = op.faces.findIndex((f) => {
+      const [x, y] = toLocal(f.frame, P);
+      const off = (P[0] - f.frame.o[0]) * f.frame.n[0] + (P[1] - f.frame.o[1]) * f.frame.n[1] + (P[2] - f.frame.o[2]) * f.frame.n[2];
+      return Math.abs(off) < 1e-3 && f.profiles.some((pr) => inProfile([x, y], pr));
+    });
+    if (at >= 0) op.faces.splice(at, 1);
+    else op.faces.push({ frame: patch.frame, profiles: patch.profiles.map(({ outer, holes, area }) => ({ outer, holes, area })) });
+    updatePreview();
+    return;
+  }
+  const hits = pick.profile ? [pick.profile] : [];
   if (!hits.length) return;
   const entry = profileEntries.find((e) => e.mesh === hits[0].object);
   const p = toLocal(entry.sk.frame, hits[0].point.toArray());
@@ -1684,6 +1788,12 @@ $('#t-hole').onclick = () => openPlace('hole');
 $('#t-screw').onclick = () => openPlace('screw');
 $('#t-text').onclick = () => openPlace('text');
 $('#t-move').onclick = () => (mode === 'move' ? cancelMove() : openMove());
+$('#t-svg').onclick = () => (mode === 'idle' ? $('#file-svg').click() : null);
+$('#file-svg').onchange = (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = '';
+  if (file) importSvgFile(file);
+};
 document.querySelectorAll('.sketch-tools [data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
 $('#s-construction').onclick = toggleConstruction;
 $('#s-delete').onclick = deleteSelectedEntities;
