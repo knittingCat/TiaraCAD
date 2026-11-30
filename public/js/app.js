@@ -1892,6 +1892,43 @@ function deleteFeature(id) {
   commit();
 }
 
+// While a tool is open, clicking an item's name in the browser or timeline picks it for the tool.
+function interiorPoint(prof) {
+  const pts = prof.outer.pts;
+  const c = [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+  if (inProfile(c, prof)) return c;
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  for (let i = 1; i < 40; i++) for (let j = 1; j < 40; j++) {
+    const p = [x0 + ((x1 - x0) * i) / 40, y0 + ((y1 - y0) * j) / 40];
+    if (inProfile(p, prof)) return p;
+  }
+  return c;
+}
+
+function pickByName(kind, id) {
+  const toggle = (list) => { const at = list.indexOf(id); if (at >= 0) list.splice(at, 1); else list.push(id); };
+  if (mode === 'move' && kind === 'feature' && bodyMeshes.has(id)) { toggle(mv.sel); updateMovePreview(); return true; }
+  if (mode === 'rotate' && kind === 'feature' && bodyMeshes.has(id)) { toggle(rt.sel); rt.angles = [0, 0, 0]; renderRotDialog(); updateRotPreview(); return true; }
+  if (mode === 'project' && kind === 'sketch') { proj.srcId = id; $('#p-sk').value = id; rebuildSketches(); updateProjectPreview(); return true; }
+  if (mode === 'op') {
+    if (kind === 'feature') { flash('Click the face of that body in the view to pick it.'); return true; }
+    const profs = sketchProfiles.get(id) || [];
+    if (!profs.length) { flash('That sketch has no closed shapes to pick.'); return true; }
+    const have = (i) => op.sel.some((r) => r.s === id && profileAt(profs, r.p) === i);
+    if (profs.every((_, i) => have(i))) op.sel = op.sel.filter((r) => r.s !== id);
+    else profs.forEach((prof, i) => {
+      if (have(i)) return;
+      if (op.type === 'loft' && op.sel.length >= 2) op.sel.shift();
+      op.sel.push({ s: id, p: interiorPoint(prof) });
+    });
+    refreshProfileStyles();
+    updatePreview();
+    return true;
+  }
+  return false;
+}
+
 $('#tree').addEventListener('click', (ev) => {
   const rowEl = ev.target.closest('[data-id]');
   if (!rowEl) return;
@@ -1901,7 +1938,7 @@ $('#tree').addEventListener('click', (ev) => {
   else if (act === 'eye-f') { const f = featureById(id); f.hidden = !f.hidden; commit(); }
   else if (act === 'del-sk') { if (mode === 'idle') deleteSketch(id); }
   else if (act === 'del-f') { if (mode === 'idle') deleteFeature(id); }
-  else select(kind, id);
+  else if (!pickByName(kind, id)) select(kind, id);
 });
 $('#tree').addEventListener('dblclick', (ev) => {
   const rowEl = ev.target.closest('[data-id]');
@@ -1909,7 +1946,7 @@ $('#tree').addEventListener('dblclick', (ev) => {
 });
 $('#tl-items').addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-id]');
-  if (el) select(el.dataset.kind, Number(el.dataset.id));
+  if (el && !pickByName(el.dataset.kind, Number(el.dataset.id))) select(el.dataset.kind, Number(el.dataset.id));
 });
 $('#tl-items').addEventListener('dblclick', (ev) => {
   const el = ev.target.closest('[data-id]');
@@ -2049,9 +2086,15 @@ $('#unit').addEventListener('change', (e) => {
 });
 // Editing interface: 'shapes' (Tinkercad style) or 'cad' (Fusion style). Both edit the same design.
 const UI_KEY = 'tiaracad-ui';
+let studioGround = null;
+const cadGround = new THREE.GridHelper(400, 40, 0xa7b0bb, 0xc3cad3).geometry;
 function setInterface(ui) {
   const cad = ui === 'cad';
   document.body.dataset.ui = cad ? 'cad' : 'shapes';
+  // the dense blue Shapes grid hides sketch lines on the ground planes; CAD keeps the plain 10 mm grid
+  studioGround ||= { geometry: ground.geometry, opacity: ground.material.opacity, color: ground.material.color.clone() };
+  ground.geometry = cad ? cadGround : studioGround.geometry;
+  ground.material.opacity = cad ? 0.55 : studioGround.opacity;
   $('#toolbar').hidden = !cad; // the shape bar stays: in CAD it only shows undo/redo, settings and the Import/Export menus (see style.css)
   $('#shape-palette').hidden = cad;
   document.querySelector('.palette-heading').hidden = cad;
