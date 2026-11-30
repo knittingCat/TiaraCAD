@@ -379,9 +379,9 @@ const HINTS = {
   idle: 'Left-drag to orbit, right-drag to pan, scroll to zoom.',
   pickPlane: 'Pick an origin plane or a flat face to sketch on. Esc cancels.',
   op: 'Click profiles to select them. Enter confirms, Esc cancels.',
-  line: 'Line: click points. Enter or Esc ends the chain. Close the loop to make a profile.',
-  rect: 'Rectangle: click two opposite corners.',
-  circle: 'Circle: click the center, then a point on the circle.',
+  line: 'Line: click points, or click then type a length and press Enter. Enter or Esc ends the chain.',
+  rect: 'Rectangle: click a corner, then the opposite one, or type width,height and press Enter.',
+  circle: 'Circle: click the center, then a point, or type a diameter and press Enter.',
   select: 'Click a curve to select (Shift adds). Delete removes, X toggles construction.',
 };
 function updateHint() {
@@ -436,6 +436,7 @@ function finishSketch() {
 function syncSketchToolbar() {
   document.querySelectorAll('.sketch-tools [data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
   $('#s-construction').classList.toggle('active', drawConstruction);
+  $('#s-snap').classList.toggle('active', snapGrid);
   setNavigation();
   updateHint();
 }
@@ -450,6 +451,7 @@ function setTool(t) {
 
 function cancelDrawing() {
   draw = null;
+  typed = '';
   gDraw.clear();
   hideDim();
 }
@@ -495,6 +497,7 @@ function updateGrid() {
   $('#status-msg').textContent = `Grid ${fmt(minor)} mm  |  ${S.name}`;
 }
 let gridSnap = 1;
+let snapGrid = false; // off: any size; on: snap to the grid lines
 
 // ---- picking helpers ----
 const raycaster = new THREE.Raycaster();
@@ -529,6 +532,7 @@ function snap(local, wpp) {
     if (e.type === 'line') { consider(e.a); consider(e.b); } else consider(e.c);
   }
   if (best) return best.slice();
+  if (!snapGrid) return local.slice();
   return [Math.round(local[0] / gridSnap) * gridSnap, Math.round(local[1] / gridSnap) * gridSnap];
 }
 
@@ -542,7 +546,7 @@ function pickEntity(sk, local, wpp) {
 }
 
 // ---- dimension readout ----
-function showDim(text, ev) {
+function showDimAt(text, ev) {
   const el = $('#dim');
   const r = $('#viewport').getBoundingClientRect();
   el.hidden = false;
@@ -553,30 +557,60 @@ function showDim(text, ev) {
 const hideDim = () => ($('#dim').hidden = true);
 
 // ---- sketch pointer handling ----
+// Typed dimensions: a number sets the length (line), diameter (circle) or "width,height" (rectangle).
+let typed = '';
+let lastP = [0, 0];
+let lastEv = null;
+
+function effectivePoint(p) {
+  if (!draw || !typed) return p;
+  const nums = typed.split(',').map((s) => parseFloat(s));
+  const sgn = (v) => (v < 0 ? -1 : 1);
+  if (draw.kind === 'rect') {
+    const w = Number.isFinite(nums[0]) ? Math.abs(nums[0]) * sgn(p[0] - draw.start[0]) : p[0] - draw.start[0];
+    const h = Number.isFinite(nums[1]) ? Math.abs(nums[1]) * sgn(p[1] - draw.start[1]) : p[1] - draw.start[1];
+    return [draw.start[0] + w, draw.start[1] + h];
+  }
+  if (!Number.isFinite(nums[0])) return p;
+  let dx = p[0] - draw.start[0], dy = p[1] - draw.start[1];
+  const l = Math.hypot(dx, dy);
+  if (l < 1e-9) { dx = 1; dy = 0; } else { dx /= l; dy /= l; }
+  const len = draw.kind === 'circle' ? nums[0] / 2 : nums[0];
+  return [draw.start[0] + dx * len, draw.start[1] + dy * len];
+}
+
 function sketchMove(ev) {
   const hit = planePoint(ev, S.frame);
   if (!hit) return;
-  const p = snap(hit.local, hit.wpp);
-  $('#status-pos').textContent = `x ${fmt(p[0])}  y ${fmt(p[1])} mm`;
+  lastP = snap(hit.local, hit.wpp);
+  lastEv = ev;
+  $('#status-pos').textContent = `x ${fmt(lastP[0])}  y ${fmt(lastP[1])} mm`;
+  renderDraw();
+}
+
+function renderDraw() {
   gDraw.clear();
-  if (!draw || tool === 'select') { hideDim(); return; }
+  if (!draw || tool === 'select' || !lastEv) { hideDim(); return; }
+  const ev = lastEv;
+  const p = effectivePoint(lastP);
   const f = S.frame;
   const dashed = new THREE.LineDashedMaterial({ color: 0x0b4fd6, dashSize: 1.5, gapSize: 1, depthTest: false });
   const solid = lineMat(0x0b4fd6, { depthTest: false });
   const w = (x, y) => toWorld(f, x, y);
+  const showDim = (text) => showDimAt(typed ? `${typed}| mm   (Enter to place)` : text, ev);
   if (draw.kind === 'line') {
     gDraw.add(lineObject([...w(...draw.start), ...w(...p)], solid));
     const dx = p[0] - draw.start[0], dy = p[1] - draw.start[1];
-    showDim(`${fmt(Math.hypot(dx, dy))} mm  ${fmt((Math.atan2(dy, dx) * 180) / Math.PI)}°`, ev);
+    showDim(`${fmt(Math.hypot(dx, dy))} mm  ${fmt((Math.atan2(dy, dx) * 180) / Math.PI)}°`);
   } else if (draw.kind === 'rect') {
     const [a, b] = [draw.start, p];
     gDraw.add(lineObject([...w(a[0], a[1]), ...w(b[0], a[1]), ...w(b[0], a[1]), ...w(b[0], b[1]), ...w(b[0], b[1]), ...w(a[0], b[1]), ...w(a[0], b[1]), ...w(a[0], a[1])], solid));
-    showDim(`${fmt(Math.abs(b[0] - a[0]))} × ${fmt(Math.abs(b[1] - a[1]))} mm`, ev);
+    showDim(`${fmt(Math.abs(b[0] - a[0]))} × ${fmt(Math.abs(b[1] - a[1]))} mm`);
   } else if (draw.kind === 'circle') {
     const r = Math.hypot(p[0] - draw.start[0], p[1] - draw.start[1]);
     gDraw.add(lineObject(segsFor({ type: 'circle', c: draw.start, r }, f), solid));
     gDraw.add(lineObject([...w(...draw.start), ...w(...p)], dashed, true));
-    showDim(`Ø ${fmt(r * 2)} mm`, ev);
+    showDim(`Ø ${fmt(r * 2)} mm`);
   }
 }
 
@@ -593,7 +627,11 @@ function sketchClick(ev) {
     rebuildSketches();
     return;
   }
-  const p = snap(hit.local, hit.wpp);
+  placePoint(effectivePoint(snap(hit.local, hit.wpp)));
+}
+
+function placePoint(p) {
+  typed = '';
   const same = (a, b) => Math.hypot(a[0] - b[0], a[1] - b[1]) < 1e-9;
   if (tool === 'line') {
     if (!draw) { draw = { kind: 'line', start: p, chainStart: p }; return; }
@@ -626,6 +664,11 @@ function deleteSelectedEntities() {
   S.entities = S.entities.filter((e) => !selEnts.has(e.id));
   selEnts.clear();
   commit();
+}
+
+function toggleSnap() {
+  snapGrid = !snapGrid;
+  syncSketchToolbar();
 }
 
 function toggleConstruction() {
@@ -993,6 +1036,7 @@ $('#t-revolve').onclick = () => openOp('revolve');
 document.querySelectorAll('.sketch-tools [data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
 $('#s-construction').onclick = toggleConstruction;
 $('#s-delete').onclick = deleteSelectedEntities;
+$('#s-snap').onclick = toggleSnap;
 $('#s-finish').onclick = finishSketch;
 $('#btn-undo').onclick = undo;
 $('#btn-redo').onclick = redo;
@@ -1004,6 +1048,22 @@ window.addEventListener('keydown', (ev) => {
   if (mod && ev.key.toLowerCase() === 'z') { ev.preventDefault(); ev.shiftKey ? redo() : undo(); return; }
   if (mod && ev.key.toLowerCase() === 'y') { ev.preventDefault(); redo(); return; }
   if (mod && ev.key.toLowerCase() === 's') { ev.preventDefault(); saveFile(); return; }
+  if (mode === 'sketch' && draw && !typing && !mod && tool !== 'select') {
+    if (/^[0-9.,-]$/.test(ev.key) || ev.key === 'Tab' || (ev.key === 'Backspace' && typed)) {
+      ev.preventDefault();
+      if (ev.key === 'Backspace') typed = typed.slice(0, -1);
+      else typed += ev.key === 'Tab' ? ',' : ev.key;
+      renderDraw();
+      return;
+    }
+    if (ev.key === 'Enter' && typed) {
+      ev.preventDefault();
+      placePoint(effectivePoint(lastP));
+      renderDraw();
+      return;
+    }
+    if (ev.key === 'Escape' && typed) { typed = ''; renderDraw(); return; }
+  }
   if (ev.key === 'Escape') {
     if (mode === 'op') cancelOp();
     else if (mode === 'pickPlane') { hoverClear(); setMode('idle'); }
@@ -1027,6 +1087,7 @@ window.addEventListener('keydown', (ev) => {
     else if (k === 'c') setTool('circle');
     else if (k === 'v') setTool('select');
     else if (k === 'x') toggleConstruction();
+    else if (k === 'g') toggleSnap();
     else if (ev.key === 'Delete' || ev.key === 'Backspace') deleteSelectedEntities();
   } else if (mode === 'idle') {
     if (k === 's') enterPickPlane();

@@ -13,7 +13,7 @@ Or from a checkout: `node server.js` (no dependencies; three.js is vendored in `
 ## Using it
 
 - **Create Sketch** (`S`): pick an origin plane or a flat face of a body.
-- Sketch tools: Line `L`, Rectangle `R`, Circle `C`, Select `V`, Construction `X`, Delete `Del`. `Enter` finishes the sketch. Points snap to the grid, existing endpoints and the origin. Closed loops (including crossing lines and circles inside shapes) become shaded profiles.
+- Sketch tools: Line `L`, Rectangle `R`, Circle `C`, Select `V`, Construction `X`, Delete `Del`. `Enter` finishes the sketch. Sizes are free (any value); `G` toggles grid snap. After the first click, type a number and press Enter for exact sizes: length (line), diameter (circle), `width,height` (rectangle, Tab inserts the comma). Points also snap to existing endpoints and the origin. Closed loops (including crossing lines and circles inside shapes) become shaded profiles.
 - **Extrude** (`E`): click one or more profiles, set the distance and direction (one side / symmetric).
 - **Revolve**: click a profile, then pick the axis (sketch X/Y axis, or click any sketch line, construction lines work well) and set the angle.
 - Double-click a sketch or feature in the browser or timeline to edit it. Eye icons show/hide, the x deletes.
