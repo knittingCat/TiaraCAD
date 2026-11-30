@@ -11,6 +11,8 @@ const { window } = dom,
 const uncaughtErrors = [];
 window.addEventListener("error", (event) => uncaughtErrors.push(event.error));
 window.HTMLCanvasElement.prototype.releasePointerCapture = () => {};
+window.HTMLCanvasElement.prototype.setPointerCapture = () => {};
+window.HTMLCanvasElement.prototype.hasPointerCapture = () => false;
 window.HTMLDialogElement.prototype.showModal = function () {
   this.open = true;
 };
@@ -318,13 +320,26 @@ cruiseDoc.features[1].matrix = new original.namespace.Matrix4()
 window.tiara.load(JSON.stringify(cruiseDoc));
 select([cruiseDoc.features[0].id]);
 key("c");
-let source = window.tiara.screen(0, 20, 0),
-  target = window.tiara.screen(40, 20, 0);
-pointer("pointerdown", ...source);
-pointer("pointerdown", ...target);
+const source = window.tiara.screen(0, 0, 0),
+  target = window.tiara.screen(40, 20, 0),
+  beforeCruise = JSON.stringify(window.tiara.doc);
+assert.equal(document.querySelector("#cruise-controls").hidden, false);
+document.querySelector(".cruise-grip").dispatchEvent(
+  new window.MouseEvent("pointerdown", {
+    clientX: source[0],
+    clientY: source[1],
+    button: 0,
+    bubbles: true,
+    cancelable: true,
+  }),
+);
+pointer("pointermove", ...target);
+assert.equal(JSON.stringify(window.tiara.doc), beforeCruise);
+pointer("pointerup", ...target);
 assert.ok(Math.abs(window.tiara.shapeBounds()[0].min[1] - 20) < 0.01);
+key("Escape");
 console.log(
-  "PASS cruise shortcut mates a selected source face to a target face",
+  "PASS Cruise white grip drags and snaps a live preview onto a surface without committing until release",
 );
 document.querySelector("#create-design").click();
 window.tiara.addShape("Box");
@@ -483,16 +498,14 @@ document.querySelector("#create-design").click();
 document.querySelector('[data-shape="Box"]').click();
 assert.equal(window.tiara.doc.features.length, 0);
 const ghostPoint = window.tiara.screen(19, 0, -12);
-document
-  .querySelector("#view")
-  .dispatchEvent(
-    new window.MouseEvent("pointermove", {
-      clientX: ghostPoint[0],
-      clientY: ghostPoint[1],
-      buttons: 0,
-      bubbles: true,
-    }),
-  );
+document.querySelector("#view").dispatchEvent(
+  new window.MouseEvent("pointermove", {
+    clientX: ghostPoint[0],
+    clientY: ghostPoint[1],
+    buttons: 0,
+    bubbles: true,
+  }),
+);
 assert.equal(window.tiara.doc.features.length, 0);
 pointer("pointerdown", ...ghostPoint);
 pointer("pointerup", ...ghostPoint);
