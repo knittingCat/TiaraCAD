@@ -531,6 +531,28 @@ export function translateGeometry(g, offset) {
   return out;
 }
 
+// A copy of the geometry turned by `angles` ([x, y, z] in degrees) about `center`. Normals and flat-face flags carry over.
+export function rotateGeometry(g, angles, center) {
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(...angles.map((a) => (a * Math.PI) / 180), 'XYZ'));
+  const c = new THREE.Vector3(...center);
+  const v = new THREE.Vector3();
+  const turn = (attr, about) => {
+    const arr = attr.array.slice();
+    for (let i = 0; i < arr.length; i += 3) {
+      v.set(arr[i], arr[i + 1], arr[i + 2]).sub(about).applyQuaternion(q).add(about);
+      arr[i] = v.x; arr[i + 1] = v.y; arr[i + 2] = v.z;
+    }
+    return new THREE.BufferAttribute(arr, 3);
+  };
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', turn(g.attributes.position, c));
+  out.setAttribute('normal', turn(g.attributes.normal, new THREE.Vector3()));
+  if (g.userData.planar) out.userData.planar = g.userData.planar;
+  out.computeBoundingBox();
+  out.computeBoundingSphere();
+  return out;
+}
+
 // Closed loop of 2D points resampled to n points of equal arc length.
 function resampleLoop(pts, n) {
   const m = pts.length;

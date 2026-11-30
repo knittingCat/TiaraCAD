@@ -4,7 +4,7 @@ import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import {
   frameFromNormal, frameMatrix, toWorld, toLocal, entityPolyline, distToEntity,
   computeProfiles, profileAt, extrudeGeometry, revolveGeometry, coplanarTriangles,
-  computePlanarFlags, projectEntities, weldTJunctions, featureEdges, loftGeometry, translateGeometry, facePatch, inProfile,
+  computePlanarFlags, projectEntities, weldTJunctions, featureEdges, loftGeometry, translateGeometry, rotateGeometry, facePatch, inProfile,
 } from './geometry.js';
 import { METRIC, holeTool, screwGeometry } from './fasteners.js';
 import { FONTS, DEFAULT_FONT, fontIfReady, textProfiles } from './text.js';
@@ -48,9 +48,10 @@ const gSketches = new THREE.Group();
 const gTemp = new THREE.Group();
 const gDraw = new THREE.Group();
 const gHover = new THREE.Group(); // highlight of the body face under the cursor
+const gGizmo = new THREE.Group(); // rotate handles
 const gGrid = new THREE.Group();
 const gOrigin = new THREE.Group();
-scene.add(gGrid, gOrigin, gBodies, gSketches, gTemp, gDraw, gHover);
+scene.add(gGrid, gOrigin, gBodies, gSketches, gTemp, gDraw, gHover, gGizmo);
 
 const bodyMat = new THREE.MeshStandardMaterial({ color: 0xb9c5d3, metalness: 0.15, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x27303a });
@@ -129,6 +130,7 @@ function restore(i) {
   else if (mode === 'project') cancelProject();
   else if (mode === 'place') cancelPlace();
   else if (mode === 'move') cancelMove();
+  else if (mode === 'rotate') cancelRotate();
   afterDocChange();
 }
 
@@ -318,6 +320,14 @@ function afterDocChange() {
         const hit = bodies.filter((b) => b.geometry && f.targets.includes(b.fid));
         if (!hit.length) featureErrors.set(f.id, 'The bodies to move no longer exist');
         else if (live) hit.forEach((b) => (b.geometry = translateGeometry(b.geometry, f.offset)));
+      } else if (f.type === 'rotate') {
+        const live = !(rt && rt.editing === f.id);
+        const hit = bodies.filter((b) => b.geometry && f.targets.includes(b.fid));
+        if (!hit.length) featureErrors.set(f.id, 'The bodies to rotate no longer exist');
+        else if (live) {
+          const c = boxCenter(hit.map((b) => b.geometry));
+          hit.forEach((b) => (b.geometry = rotateGeometry(b.geometry, f.angles, c)));
+        }
       } else if (isCut(f)) {
         const boxes = bodies.filter((b) => b.geometry).map((b) => b.geometry.boundingBox);
         if (!applyCut(bodies, featureGeometry(f, boxes))) featureErrors.set(f.id, `${f.type === 'hole' ? 'Hole' : 'Cut'} does not touch any body`);
@@ -343,6 +353,7 @@ function afterDocChange() {
   $('#btn-redo').disabled = hi >= hist.length - 1;
   if (mode === 'op') updatePreview();
   else if (mode === 'move') updateMovePreview();
+  else if (mode === 'rotate') updateRotPreview();
 }
 
 const lineMat = (color, extra = {}) => new THREE.LineBasicMaterial({ color, ...extra });
@@ -516,12 +527,12 @@ function setMode(m) {
   sketchBtn.classList.toggle('active', m === 'pickPlane');
   $('#t-project').classList.toggle('active', m === 'project');
   exBtn.classList.toggle('active', m === 'op' && op.type === 'extrude');
-  revBtn.classList.toggle('active', m === 'op' && op.type === 'revolve');
   $('#t-loft').classList.toggle('active', m === 'op' && op.type === 'loft');
   $('#t-hole').classList.toggle('active', m === 'place' && pl.type === 'hole');
   $('#t-screw').classList.toggle('active', m === 'place' && pl.type === 'screw');
   $('#t-text').classList.toggle('active', m === 'place' && pl.type === 'text');
   $('#t-move').classList.toggle('active', m === 'move');
+  revBtn.classList.toggle('active', m === 'rotate');
   planeMeshes.forEach((p) => (p.visible = m === 'pickPlane' || (m === 'place' && (pl.type === 'text' || pl.type === 'svg'))));
   snapMarker.visible = false;
   ground.visible = m !== 'sketch';
@@ -544,6 +555,7 @@ const HINTS = {
   op: 'Click sketch profiles, or any flat face of a body (text tops, screw heads, box sides). A negative distance cuts. Enter confirms, Esc cancels.',
   project: 'Pick the sketch (list, or click it) and click a flat face to project onto. Default is the top face. Enter confirms.',
   move: 'Click the bodies to move (Shift-click adds), then type how far to move them. Enter confirms.',
+  rotate: 'Click the bodies to rotate (Shift-click adds). Drag a ring to turn them (snaps to 22.5 degrees, hold Shift for free), or type the angles. Enter confirms.',
   place: 'Click a flat face to place it there, then adjust the size and position. Enter confirms.',
   loft: 'Click two profiles (in different sketches). Fill makes a new body, Difference cuts it out of existing bodies.',
   line: 'Line: click points, or click then type a length and press Enter. Enter or Esc ends the chain.',
@@ -1349,6 +1361,175 @@ function applyMove() {
   commit();
 }
 
+// ======================================================================
+// Rotate (Tinkercad style): drag a ring around the selected bodies
+// ======================================================================
+let rt = null; // { sel: [feature ids], angles: [x, y, z] in degrees, editing: feature id | null }
+let ringDrag = null; // { axis, start, base }
+const RING_COLORS = [0xe5484d, 0x30a46c, 0x3e63dd];
+const RING_NORMALS = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
+
+function boxCenter(geoms) {
+  const box = new THREE.Box3();
+  for (const g of geoms) { if (!g.boundingBox) g.computeBoundingBox(); box.union(g.boundingBox); }
+  return box.getCenter(new THREE.Vector3()).toArray();
+}
+
+function openRotate(feature) {
+  if (mode !== 'idle') return;
+  const wanted = feature ? feature.targets : selFeatures.size ? [...selFeatures] : selected && selected.kind === 'feature' ? [selected.id] : [];
+  rt = { sel: wanted.filter((id) => bodyMeshes.has(id)), angles: feature ? feature.angles.slice() : [0, 0, 0], editing: feature ? feature.id : null };
+  setMode('rotate');
+  if (feature) afterDocChange(); // rebuild with this rotation left out so the bodies show where they were
+  renderRotDialog();
+  updateRotPreview();
+}
+
+function cancelRotate() {
+  rt = null;
+  ringDrag = null;
+  gTemp.clear();
+  gGizmo.clear();
+  $('#dialog').hidden = true;
+  setMode('idle');
+  afterDocChange();
+}
+
+function renderRotDialog() {
+  const d = $('#dialog');
+  d.hidden = false;
+  d.innerHTML = `
+    <h3>ROTATE${rt.editing ? ' (EDIT)' : ''}</h3>
+    <div class="rows">
+      <label>Bodies</label><span class="val" id="r-sel"></span>
+      <label>About X (degrees)</label><input id="r-x" type="number" step="any" value="${rt.angles[0]}">
+      <label>About Y (degrees)</label><input id="r-y" type="number" step="any" value="${rt.angles[1]}">
+      <label>About Z (degrees)</label><input id="r-z" type="number" step="any" value="${rt.angles[2]}">
+      <div class="err" id="r-err"></div>
+    </div>
+    <div class="actions"><button id="r-cancel">Cancel</button><button id="r-ok" class="ok">OK</button></div>`;
+  ['x', 'y', 'z'].forEach((k, i) => $('#r-' + k).addEventListener('input', (e) => { rt.angles[i] = parseFloat(e.target.value) || 0; updateRotPreview(); }));
+  $('#r-cancel').onclick = cancelRotate;
+  $('#r-ok').onclick = applyRotate;
+  d.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyRotate(); } }));
+}
+
+function updateRotPreview() {
+  if (!rt) return;
+  gTemp.clear();
+  gGizmo.clear();
+  const geoms = [];
+  for (const [id, mesh] of bodyMeshes) {
+    const turning = rt.sel.includes(id);
+    mesh.visible = !featureById(id).hidden && !turning;
+    if (turning) geoms.push(mesh.geometry);
+  }
+  if (geoms.length) {
+    const c = boxCenter(geoms);
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(...rt.angles.map((a) => (a * Math.PI) / 180), 'XYZ'));
+    for (const g of geoms) {
+      const ghost = new THREE.Mesh(g, previewMat);
+      ghost.quaternion.copy(q);
+      ghost.position.copy(new THREE.Vector3(...c).sub(new THREE.Vector3(...c).applyQuaternion(q)));
+      gTemp.add(ghost);
+    }
+    const box = new THREE.Box3();
+    geoms.forEach((g) => box.union(g.boundingBox));
+    const radius = box.getSize(new THREE.Vector3()).length() * 0.5 + 4;
+    RING_NORMALS.forEach((n, i) => {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, Math.max(radius * 0.025, 0.4), 8, 72), new THREE.MeshBasicMaterial({ color: RING_COLORS[i], depthTest: false, transparent: true, opacity: 0.85 }));
+      ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+      ring.position.set(...c);
+      ring.renderOrder = 10;
+      ring.userData.axis = i;
+      gGizmo.add(ring);
+    });
+  }
+  const err = !rt.sel.length ? 'Click the bodies to rotate (Shift-click adds more)' : rt.angles.every((v) => v === 0) ? 'Drag a ring or type an angle' : '';
+  $('#r-sel').textContent = `${rt.sel.length} selected`;
+  $('#r-err').textContent = err;
+  $('#r-ok').disabled = !!err;
+}
+
+function rotClick(ev) {
+  setRay(ev);
+  const meshes = [...bodyMeshes].filter(([id]) => !featureById(id).hidden).map(([, m]) => m);
+  const hit = raycaster.intersectObjects(meshes, false)[0];
+  if (!hit) { if (!ev.shiftKey) { rt.sel = []; rt.angles = [0, 0, 0]; renderRotDialog(); updateRotPreview(); } return; }
+  const id = hit.object.userData.featureId;
+  const at = rt.sel.indexOf(id);
+  if (at >= 0) rt.sel.splice(at, 1);
+  else if (ev.shiftKey) rt.sel.push(id);
+  else rt.sel = [id];
+  rt.angles = [0, 0, 0];
+  renderRotDialog();
+  updateRotPreview();
+}
+
+// angle of the pointer around a ring's axis, measured from the ring's centre
+function ringAngle(ev, axis) {
+  setRay(ev);
+  const c = new THREE.Vector3(...boxCenter(rt.sel.map((id) => bodyMeshes.get(id).geometry)));
+  const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(RING_NORMALS[axis], c);
+  const p = new THREE.Vector3();
+  if (!raycaster.ray.intersectPlane(plane, p)) return null;
+  p.sub(c);
+  const a = RING_NORMALS[(axis + 1) % 3], b = RING_NORMALS[(axis + 2) % 3]; // right-handed pair around the axis
+  return (Math.atan2(p.dot(b), p.dot(a)) * 180) / Math.PI;
+}
+
+canvas.addEventListener('pointerdown', (ev) => {
+  if (mode !== 'rotate' || ev.button !== 0 || !rt || !gGizmo.children.length) return;
+  setRay(ev);
+  const hit = raycaster.intersectObjects(gGizmo.children, false)[0];
+  if (!hit) return;
+  const axis = hit.object.userData.axis;
+  const start = ringAngle(ev, axis);
+  if (start === null) return;
+  ringDrag = { axis, start, base: rt.angles[axis] };
+  canvas.setPointerCapture(ev.pointerId);
+  ev.stopImmediatePropagation();
+}, true);
+canvas.addEventListener('pointermove', (ev) => {
+  if (!ringDrag) return;
+  const now = ringAngle(ev, ringDrag.axis);
+  if (now === null) return;
+  let a = ringDrag.base + now - ringDrag.start;
+  if (!ev.shiftKey) a = Math.round(a / 22.5) * 22.5;
+  a = Math.round(a * 100) / 100;
+  rt.angles[ringDrag.axis] = ((a + 180) % 360 + 360) % 360 - 180;
+  ['x', 'y', 'z'].forEach((k, i) => { const el = $('#r-' + k); if (el) el.value = rt.angles[i]; });
+  updateRotPreview();
+  ev.stopImmediatePropagation();
+}, true);
+canvas.addEventListener('pointerup', (ev) => {
+  if (!ringDrag) return;
+  ringDrag = null;
+  ev.stopImmediatePropagation();
+}, true);
+
+function applyRotate() {
+  if (!rt || !rt.sel.length || rt.angles.every((v) => v === 0)) return;
+  let f;
+  if (rt.editing) {
+    f = featureById(rt.editing);
+    f.targets = rt.sel.slice();
+    f.angles = rt.angles.slice();
+  } else {
+    doc.counters.rotate = (doc.counters.rotate || 0) + 1;
+    f = { id: newId(), name: 'Rotate' + doc.counters.rotate, type: 'rotate', targets: rt.sel.slice(), angles: rt.angles.slice(), profiles: [], hidden: false };
+    doc.features.push(f);
+    doc.timeline.push({ kind: 'feature', id: f.id });
+  }
+  selected = { kind: 'feature', id: f.id };
+  rt = null;
+  gTemp.clear();
+  gGizmo.clear();
+  $('#dialog').hidden = true;
+  setMode('idle');
+  commit();
+}
+
 function flash(msg) { $('#status-msg').textContent = msg; }
 
 function toggleHideSelected() {
@@ -1356,7 +1537,7 @@ function toggleHideSelected() {
   const items = selFeatures.size
     ? [...selFeatures].map(featureById)
     : [selected.kind === 'sketch' ? sketchById(selected.id) : featureById(selected.id)];
-  const targets = items.filter((it) => it && !(it.type && (isCut(it) || it.type === 'move')));
+  const targets = items.filter((it) => it && !(it.type && (isCut(it) || it.type === 'move' || it.type === 'rotate')));
   if (!targets.length) { flash('A cut or hole has no body of its own to hide.'); return; }
   const hide = targets.some((it) => !it.hidden);
   targets.forEach((it) => (it.hidden = hide));
@@ -1625,8 +1806,8 @@ function renderTree() {
   doc.features.forEach((f) => {
     const sel = selected && selected.kind === 'feature' && selected.id === f.id;
     const err = featureErrors.get(f.id);
-    const cut = isCut(f) || f.type === 'move'; // these have no body of their own
-    const label = cut ? `${f.name} (${{ hole: 'hole', move: 'move' }[f.type] || 'cut'})` : `Body${++bodyNo} (${f.name})`;
+    const cut = isCut(f) || f.type === 'move' || f.type === 'rotate'; // these have no body of their own
+    const label = cut ? `${f.name} (${{ hole: 'hole', move: 'move', rotate: 'rotate' }[f.type] || 'cut'})` : `Body${++bodyNo} (${f.name})`;
     const eye = cut ? '<span class="eye"></span>' : `<button class="eye${f.hidden ? ' off' : ''}" data-act="eye-f" title="Show/hide">&#9673;</button>`;
     row(`child${sel ? ' sel' : ''}`, `${eye}<span class="name${f.hidden ? ' off' : ''}${err ? ' err' : ''}" title="${esc(err || label)}">${esc(label)}</span><button class="del" data-act="del-f" title="Delete">&#10005;</button>`, `data-kind="feature" data-id="${f.id}"`);
   });
@@ -1666,6 +1847,7 @@ function editItem(kind, id) {
   else {
     const f = featureById(id);
     if (f && f.type === 'move') openMove(f);
+    else if (f && f.type === 'rotate') openRotate(f);
     else if (f && (f.type === 'hole' || f.type === 'screw' || f.type === 'text')) openPlace(f.type, f);
     else if (f && f.type !== 'import') openOp(f.type, f);
   }
@@ -1789,6 +1971,7 @@ canvas.addEventListener('pointerup', (ev) => {
   else if (mode === 'project') projectClick(ev);
   else if (mode === 'place') placeClick(ev);
   else if (mode === 'move') moveClick(ev);
+  else if (mode === 'rotate') rotClick(ev);
   else if (mode === 'idle') {
     setRay(ev);
     const hit = raycaster.intersectObjects([...bodyMeshes.values()].filter((m) => m.visible), false)[0];
@@ -1813,7 +1996,7 @@ canvas.addEventListener('pointerleave', () => { hideDim(); snapMarker.visible = 
 
 $('#t-sketch').onclick = () => (mode === 'pickPlane' ? (hoverClear(), setMode('idle')) : enterPickPlane());
 $('#t-extrude').onclick = () => openOp('extrude');
-$('#t-revolve').onclick = () => openOp('revolve');
+$('#t-revolve').onclick = () => (mode === 'rotate' ? cancelRotate() : openRotate());
 $('#t-project').onclick = () => (mode === 'project' ? cancelProject() : openProject());
 $('#t-hide').onclick = toggleHideSelected;
 $('#t-loft').onclick = () => openOp('loft');
@@ -1874,6 +2057,7 @@ window.addEventListener('keydown', (ev) => {
     else if (mode === 'project') cancelProject();
     else if (mode === 'place') cancelPlace();
     else if (mode === 'move') cancelMove();
+    else if (mode === 'rotate') cancelRotate();
     else if (mode === 'pickPlane') { hoverClear(); setMode('idle'); }
     else if (mode === 'sketch') {
       if (draw) cancelDrawing();
@@ -1887,6 +2071,7 @@ window.addEventListener('keydown', (ev) => {
     else if (mode === 'project') { applyProject(); ev.preventDefault(); }
     else if (mode === 'place') { applyPlace(); ev.preventDefault(); }
     else if (mode === 'move') { applyMove(); ev.preventDefault(); }
+    else if (mode === 'rotate') { applyRotate(); ev.preventDefault(); }
     else if (mode === 'sketch') { draw ? cancelDrawing() : finishSketch(); ev.preventDefault(); }
     return;
   }
@@ -1908,6 +2093,7 @@ window.addEventListener('keydown', (ev) => {
     else if (k === 'o') openPlace('hole');
     else if (k === 't') openPlace('text');
     else if (k === 'm') openMove();
+    else if (k === 'r') openRotate();
     else if (k === 'h') toggleHideSelected();
     else if (ev.key === 'Delete' || ev.key === 'Backspace') {
       if (selected && selected.kind === 'feature') deleteFeature(selected.id);
