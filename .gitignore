@@ -1,2 +1,5 @@
-.DS_Store
 node_modules/
+firebase-debug.log*
+.firebaserc.local
+.firebase/
+.DS_Store

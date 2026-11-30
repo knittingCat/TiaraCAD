@@ -1,0 +1,14 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    match /users/{userId}/designs/{designId} {
+      allow read, delete: if request.auth != null && request.auth.uid == userId;
+      allow create, update: if request.auth != null && request.auth.uid == userId
+        && request.resource.data.keys().hasOnly(['name', 'updatedAt', 'document', 'thumbnail'])
+        && request.resource.data.name is string && request.resource.data.name.size() > 0 && request.resource.data.name.size() <= 100
+        && request.resource.data.updatedAt is number
+        && request.resource.data.document is string && request.resource.data.document.size() < 800001
+        && (request.resource.data.thumbnail == null || request.resource.data.thumbnail is string && request.resource.data.thumbnail.size() < 150000);
+    }
+  }
+}
