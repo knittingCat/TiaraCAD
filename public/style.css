@@ -93,13 +93,13 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tl-chip i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
 .tl-chip i.sketch { background: #2f7de1; }
 .tl-chip i.extrude { background: #e08a1e; }
-.tl-chip i.revolve { background: #8a4fd0; }
+.tl-chip i.revolve { background: #e0610f; }
 .tl-chip i.import { background: #3aa76d; }
 .tl-chip i.loft { background: #d0504f; }
 .tl-chip i.hole { background: #6b7380; }
 .tl-chip i.screw { background: #b08a2e; }
 .tl-chip i.text { background: #2a9d8f; }
-.tl-chip i.move { background: #7a5cc4; }
+.tl-chip i.move { background: #e0610f; }
 #marquee { position: absolute; border: 1px solid #0b6bcb; background: rgba(11, 107, 203, .12); pointer-events: none; }
 #marquee[hidden] { display: none; }
 

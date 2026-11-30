@@ -1,1 +1,37 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64"><defs><linearGradient id="a" x2="1" y2="1"><stop stop-color="#9173ee"/><stop offset="1" stop-color="#6545cf"/></linearGradient></defs><rect width="64" height="64" rx="18" fill="url(#a)"/><path d="M15 29 13 12l17 10h4l17-10-2 17c4 5 5 10 3 15-3 8-12 12-20 12s-17-4-20-12c-2-5-1-10 3-15Z" fill="#fff"/><path d="m17 18 2 12 7-5Zm30 0-9 7 7 5Z" fill="#a7a5aa"/><path d="M15 29c2-8 10-10 15-7l-3 11-9 6-6-4Z" fill="#a2a0a5"/><path d="M40 24c6-3 10 3 11 8l-5 9-8-5Z" fill="#b5b2b6"/><ellipse cx="24" cy="36" rx="2.5" ry="3.5" fill="#42444b"/><ellipse cx="40" cy="36" rx="2.5" ry="3.5" fill="#42444b"/><path d="m29 42 3 3 3-3Z" fill="#e593b9" stroke="#e593b9" stroke-linejoin="round" stroke-width="2"/><path d="M32 45c-1 4-5 4-6 2m6-2c1 4 5 4 6 2M17 40l-9-2m9 6-9 1m39-5 9-2m-9 6 9 1" stroke="#62616b" fill="none" stroke-linecap="round" stroke-width="1.8"/></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 64 64">
+<defs>
+<linearGradient id="bg" x2="1" y2="1"><stop stop-color="#ffa64d"/><stop offset="1" stop-color="#f26a1b"/></linearGradient>
+<linearGradient id="gold" x2="0" y2="1"><stop stop-color="#ffe28a"/><stop offset="1" stop-color="#e3a82b"/></linearGradient>
+<radialGradient id="fur" cx=".5" cy=".6" r=".6"><stop stop-color="#fff"/><stop offset="1" stop-color="#ece8ee"/></radialGradient>
+</defs>
+<rect width="64" height="64" rx="18" fill="url(#bg)"/>
+<!-- ears: grey-brown like the real cat -->
+<path d="M12 31 11 13l16 9Z" fill="#8c8791" stroke="#8c8791" stroke-linejoin="round" stroke-width="2"/>
+<path d="m52 31 1-18-16 9Z" fill="#8c8791" stroke="#8c8791" stroke-linejoin="round" stroke-width="2"/>
+<path d="m14.500 27-.9-10.500 8.500 4.800Zm35 0 .9-10.500-8.500 4.800Z" fill="#e8b5b5"/>
+<!-- white round face -->
+<path d="M32 18c-12 0-21 8-21 19 0 10 9 16 21 16s21-6 21-16c0-11-9-19-21-19Z" fill="url(#fur)"/>
+<!-- grey-brown cap and patches -->
+<path d="M11.500 33C10 22 19 18 32 18c-1 5-5 8-8 11-4 1-8 3-12.500 4Z" fill="#8c8791"/>
+<path d="M17 21c4-2 8-3 12-3-2 4-5 7-9 9Z" fill="#a8896a"/>
+<path d="M42 20c5 1 9 4 10.500 9-3-1-7-1-9.500-3Z" fill="#8c8791"/>
+<!-- cheeks -->
+<ellipse cx="20" cy="44" rx="6" ry="4" fill="#fff" opacity=".8"/>
+<ellipse cx="44" cy="44" rx="6" ry="4" fill="#fff" opacity=".8"/>
+<!-- eyes -->
+<ellipse cx="23" cy="36" rx="3" ry="3.600" fill="#8a5a2b"/>
+<ellipse cx="41" cy="36" rx="3" ry="3.600" fill="#8a5a2b"/>
+<ellipse cx="23" cy="36" rx="1.700" ry="2.400" fill="#2a2630"/>
+<ellipse cx="41" cy="36" rx="1.700" ry="2.400" fill="#2a2630"/>
+<circle cx="22.200" cy="34.700" r=".9" fill="#fff"/>
+<circle cx="40.200" cy="34.700" r=".9" fill="#fff"/>
+<!-- nose, mouth, whiskers -->
+<path d="m29.500 42.500 5 0-2.500 3Z" fill="#e593b9" stroke="#e593b9" stroke-linejoin="round" stroke-width="1.600"/>
+<path d="M32 46c-.5 3-4 3.500-5.500 1.500M32 46c.5 3 4 3.500 5.500 1.500" stroke="#7b7580" fill="none" stroke-linecap="round" stroke-width="1.500"/>
+<path d="m16 43-8-2m8 5-8 2m40-5 8-2m-8 5 8 2" stroke="#e9e5ee" fill="none" stroke-linecap="round" stroke-width="1.500"/>
+<!-- tiara -->
+<path d="M21 17.500 22.500 9l4.500 5 5-7 5 7 4.500-5L43 17.500c-7-2.200-15-2.200-22 0Z" fill="url(#gold)" stroke="#c98a14" stroke-linejoin="round" stroke-width="1"/>
+<circle cx="32" cy="12.500" r="1.800" fill="#e8508a"/>
+<circle cx="26" cy="14.500" r="1.100" fill="#5fb7ff"/>
+<circle cx="38" cy="14.500" r="1.100" fill="#5fb7ff"/>
+</svg>

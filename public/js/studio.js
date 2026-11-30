@@ -28,7 +28,7 @@ const colors = [
   "#f4b64d",
   "#56bca1",
   "#6488ed",
-  "#a27be5",
+  "#ff9a4d",
   "#ed87b4",
 ];
 export const SHAPES = [
