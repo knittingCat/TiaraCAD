@@ -172,19 +172,36 @@ function resolveProfiles(f) {
   return items;
 }
 
-// Revolve goes around the world X, Y or Z axis. The axis has to lie in the sketch's plane,
-// which is true for the origin planes that contain it.
+// Revolve axes: the world X, Y or Z axis, a line through the middle of the first profile along its width or height
+// ('u' / 'v'), or the axis of a screw. An axis must be parallel to the profile (it may sit off its plane).
 const WORLD_AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
-function axisFor(sk, ax) {
-  const dir = WORLD_AXES[ax.kind] || WORLD_AXES.y;
-  const f = sk.frame;
-  const dot = (a) => a[0] * dir[0] + a[1] * dir[1] + a[2] * dir[2];
-  if (Math.abs(dot(f.n)) > 1e-6 || Math.hypot(...f.o) > 1e-6) {
-    throw new Error(`The ${ax.kind.toUpperCase()} axis is not in this sketch's plane. Use a sketch on an origin plane that contains it.`);
+function axisFor(items, ax) {
+  const f = items[0].frame;
+  if (WORLD_AXES[ax.kind]) return { point: [0, 0, 0], dir: WORLD_AXES[ax.kind] };
+  if (ax.kind === 'u' || ax.kind === 'v') {
+    const xs = items.flatMap((i) => i.profile.outer.pts.map((p) => p[0])), ys = items.flatMap((i) => i.profile.outer.pts.map((p) => p[1]));
+    return { point: toWorld(f, (Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2), dir: ax.kind === 'u' ? f.u : f.v };
   }
-  return { a: [0, 0], d: [dot(f.u), dot(f.v)] };
+  if (ax.kind === 'screw') {
+    const s = featureById(ax.id);
+    if (!s || s.type !== 'screw') throw new Error('That screw no longer exists');
+    return { point: toWorld(s.frame, s.center[0], s.center[1], 0), dir: s.frame.n };
+  }
+  return { point: [0, 0, 0], dir: WORLD_AXES.y };
 }
-const validAxes = (sk) => ['y', 'x', 'z'].filter((k) => { try { axisFor(sk, { kind: k }); return true; } catch { return false; } });
+function axisChoices() {
+  const base = [['y', 'Y axis'], ['x', 'X axis'], ['z', 'Z axis'], ['u', 'Through the middle, along the width'], ['v', 'Through the middle, along the height']]
+    .map(([kind, label]) => ({ value: kind, label, axis: { kind } }));
+  const screws = doc.features.filter((f) => f.type === 'screw').map((f) => ({ value: 's' + f.id, label: `${f.name} axis`, axis: { kind: 'screw', id: f.id } }));
+  return [...base, ...screws];
+}
+const axisValue = (ax) => (ax.kind === 'screw' ? 's' + ax.id : ax.kind);
+const validAxes = (items) => axisChoices().filter((c) => {
+  try {
+    const a = axisFor(items, c.axis);
+    return items.every((i) => Math.abs(i.frame.n[0] * a.dir[0] + i.frame.n[1] * a.dir[1] + i.frame.n[2] * a.dir[2]) < 1e-6);
+  } catch { return false; }
+}).map((c) => c.axis);
 
 // These features erase material from existing bodies instead of making a body of their own:
 // an extrude or text with a negative distance, a hole, and a loft set to Difference.
@@ -242,9 +259,7 @@ function featureGeometry(f, boxes = []) {
     const z0 = f.symmetric ? -h / 2 : 0;
     return extrudeGeometry(items, z0, h);
   }
-  const sk = items[0].sk;
-  if (items.some((i) => i.sk !== sk)) throw new Error('Revolve profiles must share one sketch');
-  return revolveGeometry(items, axisFor(sk, f.axis), f.angle);
+  return revolveGeometry(items, axisFor(items, f.axis), f.angle);
 }
 
 function makeBodyMesh(geometry) {
@@ -538,7 +553,7 @@ const HINTS = {
 };
 function updateHint() {
   $('#hint').textContent = mode === 'sketch' ? HINTS[tool] : HINTS[mode === 'op' && op.type === 'loft' ? 'loft' : mode];
-  if (mode === 'op' && op.type === 'revolve') $('#hint').textContent = 'Click a profile, then pick the X, Y or Z axis to revolve around. Enter confirms.';
+  if (mode === 'op' && op.type === 'revolve') $('#hint').textContent = 'Click a sketch profile or a flat face (such as the side of a screw head), then pick the axis to revolve around. Enter confirms.';
 }
 
 // ---- sketch ----
@@ -1391,7 +1406,7 @@ function cancelOp() {
 
 function applyOp() {
   if (!op || op.error || !(op.sel.length + op.faces.length)) return;
-  const fields = op.type === 'extrude' ? { distance: op.distance, symmetric: op.symmetric, faces: JSON.parse(JSON.stringify(op.faces)) } : op.type === 'loft' ? { op: op.op } : { angle: op.angle, axis: op.axis };
+  const fields = op.type === 'extrude' ? { distance: op.distance, symmetric: op.symmetric, faces: JSON.parse(JSON.stringify(op.faces)) } : op.type === 'loft' ? { op: op.op } : { angle: op.angle, axis: op.axis, faces: JSON.parse(JSON.stringify(op.faces)) };
   let f;
   if (op.editing) {
     f = featureById(op.editing);
@@ -1427,7 +1442,7 @@ function renderDialog() {
       <select id="d-dir"><option value="one"${op.symmetric ? '' : ' selected'}>One side</option><option value="sym"${op.symmetric ? ' selected' : ''}>Symmetric</option></select>
       <label>Operation</label><span class="val" id="d-opname">New Body</span>`,
     revolve: () => `
-      <label>Axis</label><select id="d-axis">${['x', 'y', 'z'].map((k) => `<option value="${k}"${op.axis.kind === k ? ' selected' : ''}>${k.toUpperCase()} axis</option>`).join('')}</select>
+      <label>Axis</label><select id="d-axis">${axisChoices().map((c) => `<option value="${c.value}"${c.value === axisValue(op.axis) ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>
       <label>Angle</label><input id="d-angle" type="number" step="any" min="0" max="360" value="${op.angle}">
       <label>Operation</label><span class="val">New Body</span>`,
     loft: () => `
@@ -1447,7 +1462,7 @@ function renderDialog() {
     $('#d-dir').addEventListener('change', (e) => { op.symmetric = e.target.value === 'sym'; updatePreview(); });
   } else if (op.type === 'revolve') {
     $('#d-angle').addEventListener('input', (e) => { op.angle = parseFloat(e.target.value) || 0; updatePreview(); });
-    $('#d-axis').addEventListener('change', (e) => { op.axis = { kind: e.target.value }; updatePreview(); });
+    $('#d-axis').addEventListener('change', (e) => { op.axis = axisChoices().find((c) => c.value === e.target.value).axis; updatePreview(); });
   } else {
     $('#d-loftop').addEventListener('change', (e) => { op.op = e.target.value; updatePreview(); });
   }
@@ -1459,8 +1474,8 @@ function renderDialog() {
 
 function refreshDialog() {
   const n = op.sel.length + op.faces.length;
-  $('#d-sel').textContent = op.type === 'loft' ? `${n} of 2 selected` : n ? `${n} selected` : op.type === 'extrude' ? 'Select profiles or faces' : 'Select profiles';
-  if (op.type === 'revolve') $('#d-axis').value = op.axis.kind;
+  $('#d-sel').textContent = op.type === 'loft' ? `${n} of 2 selected` : n ? `${n} selected` : op.type === 'loft' ? 'Select profiles' : 'Select profiles or faces';
+  if (op.type === 'revolve') $('#d-axis').value = axisValue(op.axis);
   if (op.type === 'extrude') {
     const cut = isCut({ type: 'extrude', symmetric: op.symmetric, distance: op.distance });
     const name = $('#d-opname');
@@ -1475,9 +1490,13 @@ function updatePreview() {
   if (!op) return;
   gTemp.clear();
   op.error = '';
-  if (op.type === 'revolve' && op.sel.length) { // keep the axis on one that lies in the sketch plane
-    const ok = validAxes(sketchById(op.sel[0].s));
-    if (ok.length && !ok.includes(op.axis.kind)) op.axis = { kind: ok[0] };
+  let revolveItems = null;
+  if (op.type === 'revolve' && op.sel.length + op.faces.length) { // keep the axis on one that is parallel to the profile
+    try {
+      revolveItems = resolveProfiles({ profiles: op.sel, faces: op.faces });
+      const ok = validAxes(revolveItems);
+      if (ok.length && !ok.some((a) => axisValue(a) === axisValue(op.axis))) op.axis = ok[0];
+    } catch { /* reported below */ }
   }
   if (op.faces.length) { // outline the picked body faces
     const flat = [];
@@ -1501,12 +1520,10 @@ function updatePreview() {
         const touches = [...bodyMeshes.values()].some((m) => m.visible && m.geometry.boundingBox.intersectsBox(box));
         if (!touches) op.error = 'Nothing to cut: this removes material from existing bodies, and none are in the way';
       }
-      if (op.type === 'revolve') {
-        const sk = sketchById(op.sel[0].s);
-        const ax = axisFor(sk, op.axis);
-        const L = 400, len = Math.hypot(...ax.d);
-        const d = [ax.d[0] / len, ax.d[1] / len];
-        gTemp.add(lineObject([...toWorld(sk.frame, ax.a[0] - d[0] * L, ax.a[1] - d[1] * L), ...toWorld(sk.frame, ax.a[0] + d[0] * L, ax.a[1] + d[1] * L)], lineMat(0xff7a00, { depthTest: false })));
+      if (op.type === 'revolve' && revolveItems) { // show the axis
+        const ax = axisFor(revolveItems, op.axis), L = 400;
+        const d = new THREE.Vector3(...ax.dir).normalize().multiplyScalar(L), p = new THREE.Vector3(...ax.point);
+        gTemp.add(lineObject([...p.clone().sub(d).toArray(), ...p.clone().add(d).toArray()], lineMat(0xff7a00, { depthTest: false })));
       }
     } catch (err) {
       op.error = err.message;
@@ -1519,7 +1536,7 @@ function updatePreview() {
 function opPick(ev) {
   setRay(ev);
   const pHit = raycaster.intersectObjects(profileEntries.map((e) => e.mesh), false)[0];
-  const bHit = op.type === 'extrude' ? raycaster.intersectObjects([...bodyMeshes.values()].filter((m) => m.visible), false)[0] : null;
+  const bHit = op.type === 'extrude' || op.type === 'revolve' ? raycaster.intersectObjects([...bodyMeshes.values()].filter((m) => m.visible), false)[0] : null;
   if (bHit && (!pHit || bHit.distance < pHit.distance - 1e-3)) return { face: bHit };
   return pHit ? { profile: pHit } : {};
 }
@@ -1581,7 +1598,6 @@ function opClick(ev) {
   const existing = op.sel.findIndex((r) => r.s === entry.sk.id && profileAt(profs, r.p) === idx);
   if (existing >= 0) op.sel.splice(existing, 1);
   else {
-    if (op.type === 'revolve' && op.sel.length && op.sel[0].s !== entry.sk.id) op.sel = [];
     if (op.type === 'loft' && op.sel.length >= 2) op.sel.shift(); // keep the two most recent
     op.sel.push({ s: entry.sk.id, p });
   }
