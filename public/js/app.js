@@ -2077,6 +2077,18 @@ $('#t-screw').onclick = () => openPlace('screw');
 $('#t-text').onclick = () => openPlace('text');
 $('#t-move').onclick = () => (mode === 'move' ? cancelMove() : openMove());
 $('#t-svg').onclick = () => (mode === 'idle' ? $('#file-svg').click() : null);
+// Fill without entering the sketch: the selected sketch, or the newest one
+$('#t-fill').onclick = () => {
+  if (mode !== 'idle') return;
+  const sk = selected && selected.kind === 'sketch' ? sketchById(selected.id) : doc.sketches[doc.sketches.length - 1];
+  if (!sk) { flash('Create or import a sketch first.'); return; }
+  const lines = sk.entities.filter((e) => e.type === 'line' && !e.construction);
+  if (!lines.length) { flash(`${sk.name} has no lines to fill.`); return; }
+  const to = !lines.every((e) => e.noFill);
+  lines.forEach((e) => (e.noFill = to));
+  flash(to ? `${sk.name}: lines only (not filled)` : `${sk.name}: filled, closed shapes can be extruded`);
+  commit();
+};
 $('#file-svg').onchange = (ev) => {
   const file = ev.target.files[0];
   ev.target.value = '';
