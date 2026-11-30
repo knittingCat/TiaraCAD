@@ -82,5 +82,4 @@ info.xml, bin/       tlib packaging
 - Cut (negative extrude, hole, Fill Difference set to Difference) is the only boolean: no Join or Intersect, and revolve always makes a new body.
 - Threaded holes and screws have many small facets, so they make files and STEP exports large.
 - No dimensions or constraints, no arcs, no trim.
-- Outlines near a cut hole can show a few stray lines. The geometry itself is correct.
 - STEP export of curved surfaces is faceted, not true cylinders or spheres.

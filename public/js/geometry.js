@@ -568,7 +568,7 @@ export function weldTJunctions(geometry, maxTriangles = 40000) {
   const pos = geometry.attributes.position.array, nor = geometry.attributes.normal.array;
   const triCount = pos.length / 9;
   if (triCount > maxTriangles) return geometry;
-  const Q = 1e4;
+  const Q = 1e3;
   const vmap = new Map();
   const verts = [];
   const vid = (x, y, z) => {
@@ -670,7 +670,7 @@ export function weldTJunctions(geometry, maxTriangles = 40000) {
 export function featureEdges(geometry, angleDeg = 30) {
   const pos = geometry.attributes.position.array, nor = geometry.attributes.normal.array;
   const cosLimit = Math.cos((angleDeg * Math.PI) / 180);
-  const Q = 1e4;
+  const Q = 1e3; // coarse on purpose: float rounding in the boolean step must not split one vertex into two
   const key = (i) => `${Math.round(pos[i] * Q)},${Math.round(pos[i + 1] * Q)},${Math.round(pos[i + 2] * Q)}`;
   const edges = new Map();
   for (let t = 0; t < pos.length / 9; t++) {
@@ -689,8 +689,9 @@ export function featureEdges(geometry, angleDeg = 30) {
   const dotN = (p, q) => nor[p] * nor[q] + nor[p + 1] * nor[q + 1] + nor[p + 2] * nor[q + 2];
   const out = [];
   for (const list of edges.values()) {
-    let feature = list.length !== 2;
-    if (!feature) feature = dotN(list[0].a, list[1].a) < cosLimit || dotN(list[0].b, list[1].b) < cosLimit;
+    // every edge of a closed solid has exactly two triangles; anything else is a matching artifact, not an outline
+    if (list.length !== 2) continue;
+    const feature = dotN(list[0].a, list[1].a) < cosLimit || dotN(list[0].b, list[1].b) < cosLimit;
     if (feature) {
       const r = list[0];
       out.push(pos[r.a], pos[r.a + 1], pos[r.a + 2], pos[r.b], pos[r.b + 1], pos[r.b + 2]);
