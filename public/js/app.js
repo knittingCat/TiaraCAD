@@ -1455,7 +1455,7 @@ function updateRotPreview() {
     geoms.forEach((g) => box.union(g.boundingBox));
     const radius = box.getSize(new THREE.Vector3()).length() * 0.5 + 4;
     RING_NORMALS.forEach((n, i) => {
-      const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, Math.max(radius * 0.025, 0.4), 8, 72), new THREE.MeshBasicMaterial({ color: RING_COLORS[i], depthTest: false, transparent: true, opacity: 0.85 }));
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, Math.max(radius * 0.012, 0.3), 8, 72), new THREE.MeshBasicMaterial({ color: RING_COLORS[i], depthTest: false, transparent: true, opacity: 0.85 }));
       ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
       ring.position.set(...c);
       ring.renderOrder = 10;
@@ -2047,6 +2047,25 @@ $('#unit').addEventListener('change', (e) => {
   flash(`Units: ${unit}`);
   e.target.blur();
 });
+// Editing interface: 'shapes' (Tinkercad style) or 'cad' (Fusion style). Both edit the same design.
+const UI_KEY = 'tiaracad-ui';
+function setInterface(ui) {
+  const cad = ui === 'cad';
+  document.body.dataset.ui = cad ? 'cad' : 'shapes';
+  $('#shape-toolbar').hidden = cad;
+  $('#toolbar').hidden = !cad;
+  $('#shape-palette').hidden = cad;
+  document.querySelector('.palette-heading').hidden = cad;
+  $('#tree').hidden = !cad;
+  $('#timeline').hidden = !cad;
+  $('#ui-mode').value = cad ? 'cad' : 'shapes';
+  try { localStorage.setItem(UI_KEY, cad ? 'cad' : 'shapes'); } catch {}
+  flash(cad ? 'CAD editor: sketch, extrude, rotate and a timeline.' : 'Shape editor');
+}
+$('#ui-mode').addEventListener('change', (e) => { if (mode !== 'idle') { e.target.value = document.body.dataset.ui; flash('Finish the current command first.'); return; } setInterface(e.target.value); e.target.blur(); });
+let savedUi = 'shapes';
+try { if (localStorage.getItem(UI_KEY) === 'cad') savedUi = 'cad'; } catch {}
+setInterface(savedUi);
 $('#btn-undo').onclick = undo;
 $('#btn-redo').onclick = redo;
 document.querySelectorAll('#viewctl [data-view]').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
