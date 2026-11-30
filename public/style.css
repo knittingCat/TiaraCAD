@@ -99,6 +99,7 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tl-chip i.hole { background: #6b7380; }
 .tl-chip i.screw { background: #b08a2e; }
 .tl-chip i.text { background: #2a9d8f; }
+.tl-chip i.move { background: #7a5cc4; }
 #marquee { position: absolute; border: 1px solid #0b6bcb; background: rgba(11, 107, 203, .12); pointer-events: none; }
 #marquee[hidden] { display: none; }
 

@@ -90,9 +90,12 @@ export function holeTool(frame, center, { diameter, pitch, depth, threaded }) {
 }
 
 // A hex-head screw standing on the face: head above it, shank (optionally threaded) going into the part.
-export function screwGeometry(frame, center, { size, length, threaded }) {
-  const m = METRIC[size];
-  if (!m) throw new Error('Unknown screw size ' + size);
+// headWidth (across the flats) and headHeight default to the ISO values for the size.
+export function screwGeometry(frame, center, { size, length, threaded, headWidth, headHeight }) {
+  const base = METRIC[size];
+  if (!base) throw new Error('Unknown screw size ' + size);
+  const m = { ...base, s: headWidth > 0 ? headWidth : base.s, k: headHeight > 0 ? headHeight : base.k };
+  if (m.s <= m.d) throw new Error('The head must be wider than the screw');
   const rows = [];
   if (threaded) {
     const th = threadRadius(m.d, m.p);

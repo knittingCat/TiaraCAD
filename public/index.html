@@ -31,6 +31,7 @@
     <select id="unit"><option value="mm">mm</option><option value="cm">cm</option><option value="m">m</option><option value="in">in</option></select>
   </label>
   <input type="file" id="file-open" accept=".tiara,.json,.step,.stp" hidden>
+  <input type="file" id="file-svg" accept=".svg,image/svg+xml" hidden>
 </header>
 
 <nav id="shape-toolbar" aria-label="Shape tools">
@@ -63,12 +64,25 @@
           <svg viewBox="0 0 32 32"><path d="M6 8h20M16 8v18M12 26h8" fill="none" stroke="currentColor" stroke-width="3"/></svg>
           <span>Text</span>
         </button>
+        <button class="tool" id="t-svg" title="Import an SVG drawing as a sketch you can extrude">
+          <svg viewBox="0 0 32 32"><path d="M16 3v15m-5-5l5 5 5-5" fill="none" stroke="currentColor" stroke-width="2"/><path d="M5 20v7h22v-7" fill="none" stroke="currentColor" stroke-width="2"/><path d="M9 24c2-3 4 3 6 0s4 3 6 0" fill="none" stroke="currentColor" stroke-width="1.6"/></svg>
+          <span>Import SVG</span>
+        </button>
         <button class="tool" id="t-project" title="Project a sketch onto the top of the object (P)">
           <svg viewBox="0 0 32 32"><rect x="6" y="18" width="20" height="9" fill="#cfd8e3" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 12v5m-3-2l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
           <span>Project</span>
         </button>
       </div>
       <div class="label">CREATE</div>
+    </div>
+    <div class="group">
+      <div class="buttons">
+        <button class="tool" id="t-move" title="Move bodies by a distance (M)">
+          <svg viewBox="0 0 32 32"><path d="M16 4v24M4 16h24" stroke="currentColor" stroke-width="2"/><path d="M16 3l-4 5h8zM16 29l-4-5h8zM3 16l5-4v8zM29 16l-5-4v8z" fill="currentColor"/></svg>
+          <span>Move</span>
+        </button>
+      </div>
+      <div class="label">MODIFY</div>
     </div>
     <div class="group">
       <div class="buttons">
