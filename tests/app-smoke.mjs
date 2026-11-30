@@ -1,0 +1,521 @@
+import { JSDOM } from "jsdom";
+import { readFile } from "node:fs/promises";
+import { resolve, dirname } from "node:path";
+import vm from "node:vm";
+import assert from "node:assert/strict";
+const dom = new JSDOM(await readFile("public/index.html", "utf8"), {
+  url: "http://localhost/",
+});
+const { window } = dom,
+  { document } = window;
+const uncaughtErrors = [];
+window.addEventListener("error", (event) => uncaughtErrors.push(event.error));
+window.HTMLCanvasElement.prototype.releasePointerCapture = () => {};
+window.HTMLCanvasElement.prototype.setPointerCapture = () => {};
+window.HTMLCanvasElement.prototype.hasPointerCapture = () => false;
+window.HTMLDialogElement.prototype.showModal = function () {
+  this.open = true;
+};
+window.HTMLDialogElement.prototype.close = function () {
+  this.open = false;
+};
+const paint = new Proxy(
+  {},
+  {
+    get: (target, key) =>
+      key === "measureText" ? () => ({ width: 80 }) : () => {},
+  },
+);
+for (const el of [
+  document.querySelector("#viewport"),
+  document.querySelector("#view"),
+]) {
+  Object.defineProperty(el, "clientWidth", { value: 1000 });
+  Object.defineProperty(el, "clientHeight", { value: 700 });
+}
+window.HTMLCanvasElement.prototype.getContext = () => paint;
+window.HTMLCanvasElement.prototype.toDataURL = () =>
+  "data:image/png;base64,iVBORw0KGgo=";
+window.HTMLCanvasElement.prototype.getBoundingClientRect = () => ({
+  left: 0,
+  top: 0,
+  width: 1000,
+  height: 700,
+});
+const context = vm.createContext({
+  window,
+  document,
+  console,
+  DOMParser: window.DOMParser,
+  localStorage: window.localStorage,
+  Event: window.Event,
+  FormData: window.FormData,
+  crypto: globalThis.crypto,
+  performance,
+  ResizeObserver: class {
+    observe() {}
+  },
+  requestAnimationFrame: () => {},
+  setTimeout: () => 0,
+  clearTimeout: () => {},
+  fetch: () => new Promise(() => {}),
+  confirm: () => true,
+  Float32Array,
+  Float64Array,
+  Uint8Array,
+  Uint16Array,
+  Uint32Array,
+  Int32Array,
+  ArrayBuffer,
+  SharedArrayBuffer,
+  Map,
+  Set,
+  Math,
+  structuredClone,
+});
+const root = resolve("public"),
+  cache = new Map();
+const original = new vm.SourceTextModule(
+  await readFile(root + "/vendor/three.module.js", "utf8"),
+  { context },
+);
+await original.link(() => {});
+await original.evaluate();
+class Renderer {
+  constructor(options = {}) {
+    this.domElement = options.canvas || document.createElement("canvas");
+  }
+  setPixelRatio() {}
+  setSize() {}
+  setClearColor() {}
+  render() {}
+  dispose() {}
+}
+const three = new vm.SyntheticModule(
+  Object.keys(original.namespace),
+  function () {
+    for (const key of Object.keys(original.namespace))
+      this.setExport(
+        key,
+        key === "WebGLRenderer" ? Renderer : original.namespace[key],
+      );
+  },
+  { context },
+);
+const aliases = {
+  three,
+  orbit: root + "/vendor/OrbitControls.js",
+  "three-bvh-csg": root + "/vendor/three-bvh-csg.js",
+  "three-mesh-bvh": root + "/vendor/three-mesh-bvh.js",
+};
+function load(path) {
+  if (!cache.has(path))
+    cache.set(
+      path,
+      readFile(path, "utf8").then(
+        (source) =>
+          new vm.SourceTextModule(source, { context, identifier: path }),
+      ),
+    );
+  return cache.get(path);
+}
+function link(name, parent) {
+  return typeof aliases[name] === "object"
+    ? aliases[name]
+    : load(
+        aliases[name] ||
+          (name.startsWith("/")
+            ? root + name
+            : resolve(dirname(parent.identifier), name)),
+      );
+}
+const app = await load(root + "/js/app.js");
+await app.link(link);
+await app.evaluate();
+assert.ok(window.tiara);
+document.querySelector("#create-design").click();
+window.tiara.addShape("Box");
+window.tiara.addShape("Cylinder");
+assert.equal(window.tiara.stats().bodies, 2);
+assert.equal(Object.keys(window.tiara.stats().errors).length, 0);
+const [a, b] = window.tiara.doc.features;
+window.tiara.selectShapes([a.id, b.id]);
+document.querySelector("#stack-shapes").click();
+window.tiara.pickObject(a.id);
+window.tiara.pickObject(b.id);
+assert.equal(window.tiara.shapeBounds()[0].min[1], 20);
+window.dispatchEvent(
+  new window.KeyboardEvent("keydown", { key: "z", ctrlKey: true }),
+);
+assert.ok(Math.abs(window.tiara.shapeBounds()[0].min[1]) < 1e-6);
+window.dispatchEvent(
+  new window.KeyboardEvent("keydown", {
+    key: "z",
+    ctrlKey: true,
+    shiftKey: true,
+  }),
+);
+assert.equal(window.tiara.shapeBounds()[0].min[1], 20);
+assert.equal(
+  document.querySelector("#go-home img").getAttribute("alt"),
+  "TiaraCAD cat logo",
+);
+assert.equal(
+  document.querySelector("#main").querySelector("#tree").hidden,
+  true,
+);
+assert.ok(window.tiara.step().includes("ISO-10303-21"));
+console.log(
+  "PASS full app startup, shape creation, stacking, undo/redo, STEP export, and cat logo",
+);
+const key = (value, options = {}) =>
+  document.body.dispatchEvent(
+    new window.KeyboardEvent("keydown", {
+      key: value,
+      bubbles: true,
+      cancelable: true,
+      ...options,
+    }),
+  );
+const press = (value, shift = false) =>
+  key(value, { ctrlKey: true, shiftKey: shift });
+const select = (ids) => window.tiara.selectShapes(ids);
+document.querySelector("#create-design").click();
+window.tiara.addShape("Box");
+window.tiara.addShape("Box");
+window.tiara.doc.features.at(-1).matrix = new original.namespace.Matrix4()
+  .makeScale(0.5, 1, 0.5)
+  .toArray();
+window.tiara.load(JSON.stringify(window.tiara.doc));
+let [box, cylinder] = window.tiara.doc.features;
+select([cylinder.id]);
+key("h");
+assert.equal(cylinder.hole, true);
+press("a");
+press("g");
+assert.equal(window.tiara.doc.features.length, 1);
+assert.ok(window.tiara.volumes()[0] > 0 && window.tiara.volumes()[0] < 8000);
+press("g", true);
+assert.equal(window.tiara.doc.features.length, 2);
+cylinder = window.tiara.doc.features.find((f) => f.id === cylinder.id);
+select([cylinder.id]);
+key("s");
+assert.equal(cylinder.hole, false);
+key("t");
+assert.equal(cylinder.transparent, true);
+console.log(
+  "PASS hole/solid, transparency, union subtraction, and ungroup shortcuts",
+);
+press("l");
+const beforeLock = window.tiara.shapeBounds().find((x) => x.id === cylinder.id)
+  .min[0];
+key("ArrowRight");
+assert.equal(
+  window.tiara.shapeBounds().find((x) => x.id === cylinder.id).min[0],
+  beforeLock,
+);
+press("l");
+key("ArrowRight");
+assert.equal(
+  window.tiara.shapeBounds().find((x) => x.id === cylinder.id).min[0],
+  beforeLock + 1,
+);
+key("ArrowUp", { ctrlKey: true });
+assert.ok(
+  Math.abs(
+    window.tiara.shapeBounds().find((x) => x.id === cylinder.id).min[1] - 1,
+  ) < 1e-6,
+);
+key("d");
+assert.ok(
+  Math.abs(
+    window.tiara.shapeBounds().find((x) => x.id === cylinder.id).min[1],
+  ) < 1e-6,
+);
+console.log("PASS lock/unlock, grid nudges, elevation, and drop shortcuts");
+press("c");
+press("v");
+assert.equal(window.tiara.doc.features.length, 3);
+press("x");
+assert.equal(window.tiara.doc.features.length, 2);
+press("v");
+assert.equal(window.tiara.doc.features.length, 3);
+key("Delete");
+assert.equal(window.tiara.doc.features.length, 2);
+select([cylinder.id]);
+press("d");
+const copied = window.tiara.doc.features.at(-1);
+key("ArrowRight");
+const firstX = window.tiara.shapeBounds().find((x) => x.id === copied.id)
+  .min[0];
+press("d");
+const repeated = window.tiara.doc.features.at(-1);
+assert.ok(
+  Math.abs(
+    window.tiara.shapeBounds().find((x) => x.id === repeated.id).min[0] -
+      firstX -
+      1,
+  ) < 1e-6,
+);
+press("h");
+assert.equal(repeated.hidden, true);
+press("h", true);
+assert.equal(repeated.hidden, false);
+console.log("PASS copy/cut/paste, repeated duplicate, hide/show shortcuts");
+select([box.id, cylinder.id]);
+press("b");
+assert.equal(window.tiara.doc.features.at(-1).name, "Bundle");
+press("g", true);
+select([box.id, cylinder.id]);
+press("i");
+assert.equal(window.tiara.doc.features.at(-1).name, "Intersection");
+assert.ok(window.tiara.volumes().every((v) => v > 0));
+console.log("PASS bundle and intersect grouping shortcuts");
+key("m");
+let form = document.querySelector("#tool-dialog form");
+form.dispatchEvent(
+  new window.Event("submit", { bubbles: true, cancelable: true }),
+);
+assert.ok(
+  window.tiara.volumes().every((v) => v > 0),
+  "mirroring preserves outward winding",
+);
+key("e");
+key("w", { shiftKey: true });
+assert.ok(window.tiara.doc.workplane);
+key("d");
+console.log("PASS mirror, shape workplane, and selected workplane shortcuts");
+const pointer = (type, x = 500, y = 350) =>
+  document.querySelector("#view").dispatchEvent(
+    new window.MouseEvent(type, {
+      clientX: x,
+      clientY: y,
+      button: 0,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+key("r");
+pointer("pointerdown");
+assert.ok(window.tiara.doc.ruler);
+key("n");
+pointer("pointerdown");
+form = document.querySelector("#tool-dialog form");
+form.querySelector("textarea").value = "Assembly note";
+form.dispatchEvent(
+  new window.Event("submit", { bubbles: true, cancelable: true }),
+);
+assert.equal(window.tiara.doc.notes[0].text, "Assembly note");
+key("?");
+assert.equal(document.querySelector("#shortcut-help").open, true);
+console.log("PASS ruler, note, and shortcut help");
+document.querySelector("#shortcut-help").close();
+document.querySelector("#create-design").click();
+window.tiara.addShape("Box");
+window.tiara.addShape("Box");
+let cruiseDoc = structuredClone(window.tiara.doc);
+cruiseDoc.features[1].matrix = new original.namespace.Matrix4()
+  .makeTranslation(40, 0, 0)
+  .toArray();
+window.tiara.load(JSON.stringify(cruiseDoc));
+select([cruiseDoc.features[0].id]);
+key("c");
+const source = window.tiara.screen(0, 0, 0),
+  target = window.tiara.screen(40, 20, 0),
+  beforeCruise = JSON.stringify(window.tiara.doc);
+assert.equal(document.querySelector("#cruise-controls").hidden, false);
+document.querySelector(".cruise-grip").dispatchEvent(
+  new window.MouseEvent("pointerdown", {
+    clientX: source[0],
+    clientY: source[1],
+    button: 0,
+    bubbles: true,
+    cancelable: true,
+  }),
+);
+pointer("pointermove", ...target);
+assert.equal(JSON.stringify(window.tiara.doc), beforeCruise);
+pointer("pointerup", ...target);
+assert.ok(Math.abs(window.tiara.shapeBounds()[0].min[1] - 20) < 0.01);
+key("Escape");
+console.log(
+  "PASS Cruise white grip drags and snaps a live preview onto a surface without committing until release",
+);
+document.querySelector("#create-design").click();
+window.tiara.addShape("Box");
+window.tiara.addShape("Box");
+const pivotDoc = structuredClone(window.tiara.doc);
+pivotDoc.features[0].matrix = new original.namespace.Matrix4()
+  .makeTranslation(30, 0, 0)
+  .toArray();
+window.tiara.load(JSON.stringify(pivotDoc));
+window.tiara.selectShapes([]);
+document.querySelector("#pivot-tool").click();
+assert.equal(document.querySelector("#object-tool-panel").hidden, false);
+window.tiara.pickObject(pivotDoc.features[0].id);
+window.tiara.pickObject(pivotDoc.features[1].id);
+assert.equal(document.querySelector("#object-tool-panel").hidden, true);
+assert.equal(document.querySelector("dialog[open]"), null);
+window.HTMLCanvasElement.prototype.setPointerCapture = () => {};
+window.HTMLCanvasElement.prototype.hasPointerCapture = () => false;
+window.tiara.refreshHandles();
+assert.equal(document.querySelector(".orbit-arcs").hidden, false);
+assert.equal(document.querySelectorAll(".orbit-arc[d]").length, 3);
+const [cx, cy] = window.tiara.screen(20, 10, 0);
+const [ex, ey] = window.tiara.screen(0, 10, -20);
+const arc = document.querySelector('[data-rotation-axis="y"]');
+arc.dispatchEvent(
+  new window.MouseEvent("pointerdown", {
+    clientX: cx,
+    clientY: cy,
+    button: 0,
+    bubbles: true,
+    cancelable: true,
+  }),
+);
+pointer("pointermove", ex, ey);
+pointer("pointerup", ex, ey);
+let bound = window.tiara.shapeBounds()[0];
+assert.ok(Math.abs((bound.min[0] + bound.max[0]) / 2) < 0.01);
+assert.ok(Math.abs((bound.min[2] + bound.max[2]) / 2 + 30) < 0.01);
+const targetBounds = window.tiara.shapeBounds()[1];
+assert.ok(Math.abs(targetBounds.min[0] + 10) < 0.01);
+press("z");
+bound = window.tiara.shapeBounds()[0];
+assert.ok(Math.abs((bound.min[0] + bound.max[0]) / 2 - 30) < 0.01);
+console.log(
+  "PASS tool-first picking and visual arc rotate shape one around shape two center, preserving target and undo",
+);
+for (const [axis, from, to, expected] of [
+  ["x", [0, 30, 0], [0, 10, 20], [30, 0, 20]],
+  ["z", [20, 10, 0], [0, 30, 0], [-20, 40, 10]],
+]) {
+  key("Escape");
+  const next = structuredClone(pivotDoc);
+  next.features[0].matrix = new original.namespace.Matrix4()
+    .makeTranslation(30, 20, 10)
+    .toArray();
+  window.tiara.load(JSON.stringify(next));
+  document.querySelector("#pivot-tool").click();
+  next.features.forEach((f) => window.tiara.pickObject(f.id));
+  const begin = window.tiara.screen(...from),
+    end = window.tiara.screen(...to);
+  document
+    .querySelector(`.orbit-arc[data-rotation-axis="${axis}"]`)
+    .dispatchEvent(
+      new window.MouseEvent("pointerdown", {
+        clientX: begin[0],
+        clientY: begin[1],
+        button: 0,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  pointer("pointermove", ...end);
+  pointer("pointerup", ...end);
+  const bounds = window.tiara.shapeBounds()[0],
+    center = bounds.min.map((v, i) => (v + bounds.max[i]) / 2);
+  center.forEach((v, i) =>
+    assert.ok(
+      Math.abs(v - expected[i]) < 0.01,
+      `${axis} arc rotates the correct world axis`,
+    ),
+  );
+}
+console.log("PASS all three visual pivot axes produce the correct rotation");
+key("Escape");
+document.querySelector("#create-design").click();
+window.tiara.addShape("Box");
+window.tiara.addShape("Box");
+const alignDoc = structuredClone(window.tiara.doc);
+alignDoc.features[1].matrix = new original.namespace.Matrix4()
+  .makeTranslation(70, 30, 40)
+  .toArray();
+window.tiara.load(JSON.stringify(alignDoc));
+window.tiara.selectShapes([]);
+document.querySelector("#align-shapes").click();
+alignDoc.features.forEach((f) => window.tiara.pickObject(f.id));
+assert.equal(document.querySelectorAll(".alignment-dot").length, 9);
+const beforeHover = JSON.stringify(window.tiara.doc);
+const horizontalCenter = document.querySelector(
+  '[data-align-axis="x"][data-align-anchor="center"]',
+);
+horizontalCenter.dispatchEvent(
+  new window.MouseEvent("pointerover", { bubbles: true }),
+);
+assert.equal(JSON.stringify(window.tiara.doc), beforeHover);
+horizontalCenter.click();
+assert.ok(Math.abs(window.tiara.shapeBounds()[0].min[0] - 60) < 1e-5);
+assert.ok(Math.abs(window.tiara.shapeBounds()[0].min[1]) < 1e-5);
+press("z");
+assert.ok(Math.abs(window.tiara.shapeBounds()[0].min[0] + 10) < 1e-5);
+assert.equal(document.querySelector("#alignment-controls").hidden, false);
+pointer("pointerdown", -10000, -10000);
+assert.equal(document.querySelector("#alignment-controls").hidden, true);
+console.log(
+  "PASS alignment commits are undoable, hover does not commit, and clicking empty space exits",
+);
+key("Escape");
+document.querySelector("#create-design").click();
+window.tiara.addShape("Box");
+document.querySelector("#t-hole").click();
+let clickPoint = window.tiara.screen(7, 20, 4);
+pointer("pointerdown", ...clickPoint);
+pointer("pointerup", ...clickPoint);
+assert.equal(document.querySelector("#p-thr").checked, true);
+assert.ok(Math.abs(Number(document.querySelector("#p-x").value)) < 1e-5);
+assert.ok(Math.abs(Number(document.querySelector("#p-y").value)) < 1e-5);
+document.querySelector("#p-cancel").click();
+document.querySelector("#t-screw").click();
+clickPoint = window.tiara.screen(10, 14, 3);
+pointer("pointerdown", ...clickPoint);
+pointer("pointerup", ...clickPoint);
+assert.ok(Math.abs(Number(document.querySelector("#p-x").value)) < 1e-5);
+assert.ok(Math.abs(Number(document.querySelector("#p-y").value) - 10) < 1e-5);
+document.querySelector("#p-ok").click();
+const centeredScrew = window.tiara.doc.features.find((f) => f.type === "screw");
+assert.ok(centeredScrew);
+assert.ok(Math.abs(centeredScrew.frame.n[0] - 1) < 1e-5);
+const installedCenter = new original.namespace.Vector3(...centeredScrew.frame.o)
+  .addScaledVector(
+    new original.namespace.Vector3(...centeredScrew.frame.u),
+    centeredScrew.center[0],
+  )
+  .addScaledVector(
+    new original.namespace.Vector3(...centeredScrew.frame.v),
+    centeredScrew.center[1],
+  );
+assert.ok(
+  installedCenter.distanceTo(new original.namespace.Vector3(10, 10, 0)) < 1e-5,
+);
+console.log(
+  "PASS threaded Hole and Screw snap off-center clicks to the face center and follow its normal",
+);
+
+assert.equal(uncaughtErrors.length, 0, "No unhandled UI errors");
+key("Escape");
+document.querySelector("#create-design").click();
+document.querySelector('[data-shape="Box"]').click();
+assert.equal(window.tiara.doc.features.length, 0);
+const ghostPoint = window.tiara.screen(19, 0, -12);
+document.querySelector("#view").dispatchEvent(
+  new window.MouseEvent("pointermove", {
+    clientX: ghostPoint[0],
+    clientY: ghostPoint[1],
+    buttons: 0,
+    bubbles: true,
+  }),
+);
+assert.equal(window.tiara.doc.features.length, 0);
+pointer("pointerdown", ...ghostPoint);
+pointer("pointerup", ...ghostPoint);
+assert.equal(window.tiara.stats().bodies, 1);
+assert.ok(Math.abs(window.tiara.shapeBounds()[0].min[0] - 9) < 1e-5);
+press("z");
+assert.equal(window.tiara.stats().bodies, 0);
+press("z", true);
+assert.equal(window.tiara.stats().bodies, 1);
+assert.equal(uncaughtErrors.length, 0);
+console.log(
+  "PASS free-mouse ghost placement integrates with the real editor and undo/redo",
+);
