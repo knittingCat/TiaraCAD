@@ -410,6 +410,100 @@ export function revolveGeometry(items, axis, angleDeg) {
   return b.geometry();
 }
 
+// Closed loop of 2D points resampled to n points of equal arc length.
+function resampleLoop(pts, n) {
+  const m = pts.length;
+  const len = pts.map((p, i) => Math.hypot(pts[(i + 1) % m][0] - p[0], pts[(i + 1) % m][1] - p[1]));
+  const total = len.reduce((a, b) => a + b, 0);
+  const out = [];
+  let seg = 0, acc = 0;
+  for (let k = 0; k < n; k++) {
+    const target = (k * total) / n;
+    while (acc + len[seg] < target - 1e-12 && seg < m - 1) { acc += len[seg]; seg++; }
+    const t = len[seg] > 0 ? (target - acc) / len[seg] : 0;
+    const p = pts[seg], q = pts[(seg + 1) % m];
+    out.push([p[0] + (q[0] - p[0]) * t, p[1] + (q[1] - p[1]) * t]);
+  }
+  return out;
+}
+
+// Loft between two profiles (outer loops only). The loops are matched point to point: directly when
+// they have the same number of points, otherwise both are resampled to 72 points.
+export function loftGeometry(items) {
+  if (items.length !== 2) throw new Error('Select exactly two profiles to loft');
+  if (items.some((i) => i.profile.holes.length)) throw new Error('Loft profiles cannot have holes yet');
+  const same = items[0].profile.outer.pts.length === items[1].profile.outer.pts.length;
+  const N = same ? items[0].profile.outer.pts.length : 72;
+  const rings = items.map(({ profile, frame }) => {
+    const L = profile.outer;
+    return { frame, p2: same ? L.pts.map((p) => p.slice()) : resampleLoop(L.pts, N), smooth: same ? L.smooth.slice() : new Array(N).fill(true) };
+  });
+  const world = (r) => r.p2.map(([x, y]) => new THREE.Vector3(...toWorld(r.frame, x, y)));
+  const areaVec = (pts) => {
+    const s = new THREE.Vector3();
+    pts.forEach((p, i) => s.add(new THREE.Vector3().crossVectors(p, pts[(i + 1) % pts.length])));
+    return s;
+  };
+  let [a, b] = rings;
+  let pa = world(a), pb = world(b);
+  if (areaVec(pa).dot(areaVec(pb)) < 0) { // make both loops run the same way round
+    b = { ...b, p2: b.p2.slice().reverse(), smooth: b.p2.map((_, k) => b.smooth[(N - 2 - k + 2 * N) % N]) };
+    pb = world(b);
+  }
+  let shift = 0, best = Infinity;
+  for (let s = 0; s < N; s++) {
+    let d = 0;
+    for (let i = 0; i < N; i++) d += pa[i].distanceToSquared(pb[(i + s) % N]);
+    if (d < best) { best = d; shift = s; }
+  }
+  b = { ...b, p2: b.p2.map((_, i) => b.p2[(i + shift) % N]), smooth: b.smooth.map((_, i) => b.smooth[(i + shift) % N]) };
+  pb = world(b);
+
+  const smooth = a.smooth;
+  const qn = pa.map((_, i) => {
+    const j = (i + 1) % N;
+    const n = new THREE.Vector3().crossVectors(pa[j].clone().sub(pa[i]), pb[j].clone().sub(pa[i]));
+    if (n.lengthSq() < 1e-18) n.crossVectors(pb[i].clone().sub(pa[i]), pb[j].clone().sub(pa[i]));
+    return n.normalize();
+  });
+  const centre = new THREE.Vector3();
+  [...pa, ...pb].forEach((p) => centre.add(p));
+  centre.divideScalar(2 * N);
+  let flux = 0;
+  qn.forEach((n, i) => flux += n.dot(pa[i].clone().add(pb[(i + 1) % N]).multiplyScalar(0.5).sub(centre)));
+  const flip = flux < 0;
+  const at = (i, side) => { // normal at ring vertex i for the quad on `side` (0: starts at i, 1: ends at i)
+    const own = side === 0 ? i : (i - 1 + N) % N, other = side === 0 ? (i - 1 + N) % N : i;
+    return smooth[own] && smooth[other] ? qn[own].clone().add(qn[other]).normalize() : qn[own].clone();
+  };
+  const bld = new Builder();
+  const emit = (p, q, r, np, nq, nr, planar) => {
+    if (flip) bld.tri(p.toArray(), r.toArray(), q.toArray(), np.clone().multiplyScalar(-1).toArray(), nr.clone().multiplyScalar(-1).toArray(), nq.clone().multiplyScalar(-1).toArray(), planar);
+    else bld.tri(p.toArray(), q.toArray(), r.toArray(), np.toArray(), nq.toArray(), nr.toArray(), planar);
+  };
+  for (let i = 0; i < N; i++) {
+    const j = (i + 1) % N;
+    const planar = !smooth[i];
+    emit(pa[i], pa[j], pb[j], at(i, 0), at(j, 1), at(j, 1), planar);
+    emit(pa[i], pb[j], pb[i], at(i, 0), at(j, 1), at(i, 0), planar);
+  }
+  // end caps face away from the other end
+  const cap = (ring, pts, other) => {
+    const n = new THREE.Vector3(...ring.frame.n);
+    const away = pts[0].clone().sub(other[0]);
+    const out = n.clone().multiplyScalar(n.dot(away) >= 0 ? 1 : -1);
+    const keep = out.dot(n) > 0;
+    for (const [p, q, r] of capTriangles({ outer: { pts: ring.p2, smooth: ring.smooth }, holes: [] })) {
+      const P = new THREE.Vector3(...toWorld(ring.frame, p[0], p[1])), Q = new THREE.Vector3(...toWorld(ring.frame, q[0], q[1])), R = new THREE.Vector3(...toWorld(ring.frame, r[0], r[1]));
+      if (keep) bld.tri(P.toArray(), Q.toArray(), R.toArray(), out.toArray(), out.toArray(), out.toArray(), true);
+      else bld.tri(P.toArray(), R.toArray(), Q.toArray(), out.toArray(), out.toArray(), out.toArray(), true);
+    }
+  };
+  cap(a, pa, pb);
+  cap(b, pb, pa);
+  return bld.geometry();
+}
+
 // Per-triangle face normals (cached on the geometry). Degenerate triangles get a zero normal.
 function triNormals(geometry) {
   if (geometry.userData.triN) return geometry.userData.triN;

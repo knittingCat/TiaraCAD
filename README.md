@@ -31,7 +31,13 @@ From a checkout: `node server.js` (no npm dependencies; `NO_OPEN=1` skips openin
 Click one or more profiles, set a distance and a direction (one side or symmetric). A positive distance makes a new body. **A negative distance cuts**: it erases material from every body the shape passes through. The preview turns red and the operation reads "Cut".
 
 ### Revolve
-Click a profile, then pick the axis (the sketch X or Y axis, or click any sketch line; construction lines work well) and set the angle. The profile must stay on one side of the axis.
+Click a profile, pick the **X, Y or Z axis** and set the angle. The axis has to lie in the sketch's plane, so use a sketch on an origin plane that contains it (Front has X and Y, Top has X and Z, Right has Y and Z). The profile must stay on one side of the axis.
+
+### Loft (`L`)
+Click two profiles from two sketches (on different planes). **Fill** makes a new body between them; **Difference** cuts that shape out of existing bodies. Profiles with the same number of points are matched point to point (circle to circle, rectangle to rectangle); otherwise both are resampled, so a rectangle lofted to a circle comes out with rounded corners. Profiles with holes are not supported yet.
+
+### Hole (`O`) and Screw
+Click a flat face, pick an ISO metric size (M2 to M12), and adjust depth or position. **Hole** cuts a hole, optionally **threaded** (a real modelled helical thread) and optionally through all. **Screw** adds a hex-head screw, threaded or plain, standing on the face with the shank going into the part. Both can be edited by double-clicking them.
 
 ### Project (`P`)
 Copies a sketch onto a face as a **new sketch**. By default it goes on the top face of the object. Choose the source sketch in the list (or click it) and click another flat face to project there instead. The copy is independent of the original.
@@ -39,8 +45,8 @@ Copies a sketch onto a face as a **new sketch**. By default it goes on the top f
 ### Hide (`H`)
 Hides or shows the selected body or sketch. The eye icons in the browser do the same.
 
-### ViewCube
-The cube in the top right mirrors the camera. Click a face, edge or corner to look from there. Home frames everything.
+### ViewCube and selecting
+The cube in the top right mirrors the camera. **Drag it to orbit**, or click a face, edge or corner to look from there. Home frames everything. In the viewport, **dragging draws a selection box** (bodies, or curves when using the sketch Select tool; hold Shift to add). Hide (`H`) works on the whole selection.
 
 ### Files
 - **Save / Open** use `.tiara` files (the whole design, including imported bodies).
@@ -50,7 +56,7 @@ The cube in the top right mirrors the camera. Click a face, edge or corner to lo
 - The design also autosaves in the browser, with undo/redo (`Ctrl+Z` / `Ctrl+Shift+Z`).
 
 ### Navigating
-Left-drag orbits (right-drag while sketching), middle or right-drag pans, scroll zooms. Double-click a sketch or feature in the browser or timeline to edit it.
+Orbit with the ViewCube, middle or right-drag pans, scroll zooms. Double-click a sketch or feature in the browser or timeline to edit it.
 
 ## Layout
 
@@ -58,6 +64,7 @@ Left-drag orbits (right-drag while sketching), middle or right-drag pans, scroll
 server.js            static server, no dependencies
 public/index.html    UI
 public/js/geometry.js  profiles, extrude, revolve, projection, mesh repair
+public/js/fasteners.js threaded holes and screws
 public/js/step.js      STEP writer
 public/js/app.js       scene, modes, UI
 public/vendor/       three.js, three-bvh-csg (cuts), occt-import-js (STEP reader)
@@ -66,7 +73,8 @@ info.xml, bin/       tlib packaging
 
 ## Known limits
 
-- Cut is the only boolean (no Join or Intersect), and revolve always makes a new body.
+- Cut (negative extrude, hole, loft Difference) is the only boolean: no Join or Intersect, and revolve always makes a new body.
+- Threaded holes and screws have many small facets, so they make files and STEP exports large.
 - No dimensions or constraints, no arcs, no trim.
 - Outlines near a cut hole can show a few stray lines. The geometry itself is correct.
 - STEP export of curved surfaces is faceted, not true cylinders or spheres.

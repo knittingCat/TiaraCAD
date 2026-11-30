@@ -4,8 +4,9 @@ import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import {
   frameFromNormal, frameMatrix, toWorld, toLocal, entityPolyline, distToEntity,
   computeProfiles, profileAt, extrudeGeometry, revolveGeometry, coplanarTriangles,
-  computePlanarFlags, projectEntities, weldTJunctions, featureEdges,
+  computePlanarFlags, projectEntities, weldTJunctions, featureEdges, loftGeometry,
 } from './geometry.js';
+import { METRIC, holeTool, screwGeometry } from './fasteners.js';
 import { buildStep } from './step.js';
 
 const $ = (s) => document.querySelector(s);
@@ -113,6 +114,7 @@ function restore(i) {
     cancelDrawing();
   } else if (mode === 'op') cancelOp();
   else if (mode === 'project') cancelProject();
+  else if (mode === 'place') cancelPlace();
   afterDocChange();
 }
 
@@ -135,6 +137,7 @@ const featureErrors = new Map();
 const bodyMeshes = new Map(); // feature id -> mesh
 let profileEntries = []; // { mesh, sk, idx }
 let selected = null; // { kind, id }
+const selFeatures = new Set(); // several bodies selected by dragging a box
 
 function resolveProfiles(f) {
   const items = [];
@@ -153,16 +156,35 @@ function resolveProfiles(f) {
   return items;
 }
 
+// Revolve goes around the world X, Y or Z axis. The axis has to lie in the sketch's plane,
+// which is true for the origin planes that contain it.
+const WORLD_AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 function axisFor(sk, ax) {
-  if (ax.kind === 'x') return { a: [0, 0], d: [1, 0] };
-  if (ax.kind === 'y') return { a: [0, 0], d: [0, 1] };
-  const e = sk.entities.find((x) => x.id === ax.id && x.type === 'line');
-  if (!e) throw new Error('Axis line no longer exists');
-  return { a: e.a, d: [e.b[0] - e.a[0], e.b[1] - e.a[1]] };
+  const dir = WORLD_AXES[ax.kind] || WORLD_AXES.y;
+  const f = sk.frame;
+  const dot = (a) => a[0] * dir[0] + a[1] * dir[1] + a[2] * dir[2];
+  if (Math.abs(dot(f.n)) > 1e-6 || Math.hypot(...f.o) > 1e-6) {
+    throw new Error(`The ${ax.kind.toUpperCase()} axis is not in this sketch's plane. Use a sketch on an origin plane that contains it.`);
+  }
+  return { a: [0, 0], d: [dot(f.u), dot(f.v)] };
 }
+const validAxes = (sk) => ['y', 'x', 'z'].filter((k) => { try { axisFor(sk, { kind: k }); return true; } catch { return false; } });
 
-// Extruding a negative distance (and not symmetric) erases material from existing bodies.
-const isCut = (f) => f.type === 'extrude' && !f.symmetric && f.distance < 0;
+// These features erase material from existing bodies instead of making a body of their own:
+// an extrude with a negative distance, a hole, and a loft set to Difference.
+const isCut = (f) => (f.type === 'extrude' && !f.symmetric && f.distance < 0) || f.type === 'hole' || (f.type === 'loft' && f.op === 'difference');
+
+// How far below a face a hole must reach to go all the way through the given bodies.
+function throughDepth(frame, boxes) {
+  let d = 1;
+  for (const box of boxes) {
+    for (const x of [box.min.x, box.max.x]) for (const y of [box.min.y, box.max.y]) for (const z of [box.min.z, box.max.z]) {
+      const below = -((x - frame.o[0]) * frame.n[0] + (y - frame.o[1]) * frame.n[1] + (z - frame.o[2]) * frame.n[2]);
+      d = Math.max(d, below + 0.5);
+    }
+  }
+  return d;
+}
 const CUT_OVERSHOOT = 0.001; // tool pokes out of the sketch plane so the cut is never coplanar
 
 // Side store for imported STEP meshes (too big for undo snapshots): dataId -> { pos, nor }
@@ -179,9 +201,15 @@ function importGeometry(f) {
   return computePlanarFlags(g);
 }
 
-function featureGeometry(f) {
+function featureGeometry(f, boxes = []) {
   if (f.type === 'import') return importGeometry(f);
+  if (f.type === 'screw') return screwGeometry(f.frame, f.center, f);
+  if (f.type === 'hole') {
+    const depth = f.through ? throughDepth(f.frame, boxes) : f.depth;
+    return holeTool(f.frame, f.center, { diameter: f.diameter, pitch: f.pitch, depth, threaded: f.threaded });
+  }
   const items = resolveProfiles(f);
+  if (f.type === 'loft') return loftGeometry(items);
   if (f.type === 'extrude') {
     const h = Math.abs(f.distance);
     if (isCut(f)) return extrudeGeometry(items, -h, h + CUT_OVERSHOOT);
@@ -238,7 +266,8 @@ function afterDocChange() {
   for (const f of doc.features) {
     try {
       if (isCut(f)) {
-        if (!applyCut(bodies, featureGeometry(f))) featureErrors.set(f.id, 'Cut does not touch any body');
+        const boxes = bodies.filter((b) => b.geometry).map((b) => b.geometry.boundingBox);
+        if (!applyCut(bodies, featureGeometry(f, boxes))) featureErrors.set(f.id, `${f.type === 'hole' ? 'Hole' : 'Cut'} does not touch any body`);
       } else bodies.push({ fid: f.id, geometry: featureGeometry(f) });
     } catch (err) {
       featureErrors.set(f.id, err.message);
@@ -355,7 +384,8 @@ function rebuildSketches() {
 
 function refreshSelectionHighlight() {
   for (const [id, mesh] of bodyMeshes) {
-    mesh.material.emissive.set(selected && selected.kind === 'feature' && selected.id === id ? 0x1a4d8f : 0x000000);
+    const on = selFeatures.has(id) || (selected && selected.kind === 'feature' && selected.id === id);
+    mesh.material.emissive.set(on ? 0x1a4d8f : 0x000000);
   }
 }
 
@@ -433,6 +463,9 @@ function setMode(m) {
   $('#t-project').classList.toggle('active', m === 'project');
   exBtn.classList.toggle('active', m === 'op' && op.type === 'extrude');
   revBtn.classList.toggle('active', m === 'op' && op.type === 'revolve');
+  $('#t-loft').classList.toggle('active', m === 'op' && op.type === 'loft');
+  $('#t-hole').classList.toggle('active', m === 'place' && pl.type === 'hole');
+  $('#t-screw').classList.toggle('active', m === 'place' && pl.type === 'screw');
   planeMeshes.forEach((p) => (p.visible = m === 'pickPlane'));
   snapMarker.visible = false;
   ground.visible = m !== 'sketch';
@@ -442,26 +475,28 @@ function setMode(m) {
 }
 
 function setNavigation() {
+  // Dragging in the viewport selects; orbiting is done with the ViewCube. Middle/right-drag pans.
   const T = THREE.MOUSE;
-  controls.mouseButtons = mode === 'sketch'
-    ? { LEFT: -1, MIDDLE: T.PAN, RIGHT: T.ROTATE }
-    : { LEFT: T.ROTATE, MIDDLE: T.PAN, RIGHT: T.PAN };
+  controls.enableRotate = false;
+  controls.mouseButtons = { LEFT: -1, MIDDLE: T.PAN, RIGHT: T.PAN };
   canvas.style.cursor = mode === 'sketch' && tool !== 'select' ? 'crosshair' : 'default';
 }
 
 const HINTS = {
-  idle: 'Left-drag to orbit, right-drag to pan, scroll to zoom.',
+  idle: 'Drag to select. Drag the ViewCube to orbit. Right-drag pans, scroll zooms.',
   pickPlane: 'Pick an origin plane or a flat face to sketch on. Esc cancels.',
   op: 'Click profiles to select them. A negative distance cuts. Enter confirms, Esc cancels.',
   project: 'Pick the sketch (list, or click it) and click a flat face to project onto. Default is the top face. Enter confirms.',
+  place: 'Click a flat face to place it there, then adjust the size and position. Enter confirms.',
+  loft: 'Click two profiles (in different sketches). Fill makes a new body, Difference cuts it out of existing bodies.',
   line: 'Line: click points, or click then type a length and press Enter. Enter or Esc ends the chain.',
   rect: 'Rectangle: click a corner, then the opposite one, or type width,height and press Enter.',
   circle: 'Circle: click the center, then a point, or type a diameter and press Enter.',
   select: 'Click a curve to select (Shift adds). Delete removes, X toggles construction.',
 };
 function updateHint() {
-  $('#hint').textContent = mode === 'sketch' ? HINTS[tool] + '  Right-drag orbits.' : HINTS[mode === 'op' && op.type === 'revolve' ? 'op' : mode];
-  if (mode === 'op' && op.type === 'revolve') $('#hint').textContent = 'Click a profile, then click a sketch line to use it as the axis (or choose one in the panel). Enter confirms.';
+  $('#hint').textContent = mode === 'sketch' ? HINTS[tool] : HINTS[mode === 'op' && op.type === 'loft' ? 'loft' : mode];
+  if (mode === 'op' && op.type === 'revolve') $('#hint').textContent = 'Click a profile, then pick the X, Y or Z axis to revolve around. Enter confirms.';
 }
 
 // ---- sketch ----
@@ -941,15 +976,145 @@ function applyProject() {
   commit();
 }
 
+// ======================================================================
+// Hole and Screw: click a flat face to place one there
+// ======================================================================
+let pl = null; // { type, editing, face: { frame, geometry?, tri? } | null, center, size, threaded, depth, through, length, error }
+
+function openPlace(type, feature) {
+  if (mode !== 'idle') return;
+  pl = { type, editing: null, face: null, center: [0, 0], size: 'M6', threaded: true, depth: 10, through: false, length: 12, error: '' };
+  if (feature) {
+    pl.editing = feature.id;
+    pl.face = { frame: feature.frame };
+    for (const k of ['center', 'size', 'threaded', 'depth', 'through', 'length']) if (feature[k] !== undefined) pl[k] = JSON.parse(JSON.stringify(feature[k]));
+    const m = bodyMeshes.get(feature.id);
+    if (m) m.visible = false;
+  }
+  setMode('place');
+  renderPlaceDialog();
+  updatePlacePreview();
+}
+
+function cancelPlace() {
+  pl = null;
+  gTemp.clear();
+  $('#dialog').hidden = true;
+  setMode('idle');
+  afterDocChange();
+}
+
+function placeFields() {
+  const m = METRIC[pl.size];
+  return { type: pl.type, frame: pl.face && pl.face.frame, center: pl.center, size: pl.size, diameter: m.d, pitch: m.p, threaded: pl.threaded, depth: pl.depth, through: pl.through, length: pl.length };
+}
+
+function renderPlaceDialog() {
+  const d = $('#dialog');
+  d.hidden = false;
+  const hole = pl.type === 'hole';
+  const sizes = Object.keys(METRIC).map((k) => `<option value="${k}"${k === pl.size ? ' selected' : ''}>${k} x ${METRIC[k].p}</option>`).join('');
+  d.innerHTML = `
+    <h3>${hole ? 'HOLE' : 'SCREW'}${pl.editing ? ' (EDIT)' : ''}</h3>
+    <div class="rows">
+      <label>Face</label><span class="val" id="p-face"></span>
+      <label>Size</label><select id="p-size">${sizes}</select>
+      <label>Threaded</label><input id="p-thr" type="checkbox"${pl.threaded ? ' checked' : ''}>
+      ${hole
+    ? `<label>Depth</label><input id="p-depth" type="number" step="any" min="0" value="${pl.depth}">
+       <label>Through all</label><input id="p-through" type="checkbox"${pl.through ? ' checked' : ''}>`
+    : `<label>Length</label><input id="p-len" type="number" step="any" min="0" value="${pl.length}">`}
+      <label>Position X</label><input id="p-x" type="number" step="any" value="${fmt(pl.center[0])}">
+      <label>Position Y</label><input id="p-y" type="number" step="any" value="${fmt(pl.center[1])}">
+      <div class="err" id="p-err"></div>
+    </div>
+    <div class="actions"><button id="p-cancel">Cancel</button><button id="p-ok" class="ok">OK</button></div>`;
+  const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
+  on('#p-size', 'change', (e) => { pl.size = e.target.value; updatePlacePreview(); });
+  on('#p-thr', 'change', (e) => { pl.threaded = e.target.checked; updatePlacePreview(); });
+  if (hole) {
+    on('#p-depth', 'input', (e) => { pl.depth = parseFloat(e.target.value) || 0; updatePlacePreview(); });
+    on('#p-through', 'change', (e) => { pl.through = e.target.checked; updatePlacePreview(); });
+  } else on('#p-len', 'input', (e) => { pl.length = parseFloat(e.target.value) || 0; updatePlacePreview(); });
+  on('#p-x', 'input', (e) => { pl.center[0] = parseFloat(e.target.value) || 0; updatePlacePreview(); });
+  on('#p-y', 'input', (e) => { pl.center[1] = parseFloat(e.target.value) || 0; updatePlacePreview(); });
+  $('#p-cancel').onclick = cancelPlace;
+  $('#p-ok').onclick = applyPlace;
+  d.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyPlace(); } }));
+}
+
+function updatePlacePreview() {
+  gTemp.clear();
+  pl.error = '';
+  if (!pl.face) pl.error = 'Click a flat face of a body to place it';
+  else {
+    if (pl.face.geometry) gTemp.add(faceHighlight(pl.face.geometry, pl.face.tri).mesh);
+    try {
+      const boxes = [...bodyMeshes.values()].filter((m) => m.visible).map((m) => m.geometry.boundingBox);
+      const f = placeFields();
+      const geometry = featureGeometry(f, boxes);
+      gTemp.add(new THREE.Mesh(geometry, pl.type === 'hole' ? cutPreviewMat : previewMat));
+      if (pl.type === 'hole' && !boxes.some((b) => b.intersectsBox(geometry.boundingBox))) pl.error = 'The hole does not touch any body';
+      if (pl.type === 'hole' && !pl.through && !(pl.depth > 0)) pl.error = 'Depth must be greater than zero';
+      if (pl.type === 'screw' && !(pl.length > 0)) pl.error = 'Length must be greater than zero';
+    } catch (err) {
+      pl.error = err.message;
+    }
+  }
+  $('#p-face').textContent = pl.face ? 'Picked' : 'none';
+  $('#p-err').textContent = pl.error;
+  $('#p-ok').disabled = !!pl.error;
+}
+
+function placeClick(ev) {
+  setRay(ev);
+  const hit = raycaster.intersectObjects([...bodyMeshes.values()].filter((m) => m.visible), false)[0];
+  if (!hit) return;
+  const planar = hit.object.geometry.userData.planar;
+  if (planar && !planar[hit.faceIndex]) { flash('That face is curved. Pick a flat face.'); return; }
+  const { normal } = faceHighlight(hit.object.geometry, hit.faceIndex);
+  const frame = frameFromNormal(normal.toArray(), hit.point.toArray());
+  pl.face = { frame, geometry: hit.object.geometry, tri: hit.faceIndex };
+  pl.center = toLocal(frame, hit.point.toArray()).map((v) => Math.round(v * 100) / 100);
+  $('#p-x').value = fmt(pl.center[0]);
+  $('#p-y').value = fmt(pl.center[1]);
+  updatePlacePreview();
+}
+
+function applyPlace() {
+  if (!pl || pl.error || !pl.face) return;
+  const fields = placeFields();
+  let f;
+  if (pl.editing) {
+    f = featureById(pl.editing);
+    Object.assign(f, fields);
+  } else {
+    doc.counters[pl.type] = (doc.counters[pl.type] || 0) + 1;
+    f = { id: newId(), name: (pl.type === 'hole' ? 'Hole' : 'Screw') + doc.counters[pl.type], profiles: [], hidden: false, ...fields };
+    doc.features.push(f);
+    doc.timeline.push({ kind: 'feature', id: f.id });
+  }
+  selected = { kind: 'feature', id: f.id };
+  pl = null;
+  gTemp.clear();
+  $('#dialog').hidden = true;
+  setMode('idle');
+  flash('Working out the geometry...');
+  setTimeout(commit, 20);
+}
+
 function flash(msg) { $('#status-msg').textContent = msg; }
 
 function toggleHideSelected() {
-  if (!selected) { flash('Select a body or sketch first (click it, or pick it in the browser).'); return; }
-  const item = selected.kind === 'sketch' ? sketchById(selected.id) : featureById(selected.id);
-  if (!item) return;
-  if (selected.kind === 'feature' && isCut(item)) { flash('A cut has no body of its own to hide.'); return; }
-  item.hidden = !item.hidden;
-  flash(`${item.hidden ? 'Hid' : 'Showed'} ${item.name}`);
+  if (!selected && !selFeatures.size) { flash('Select a body or sketch first (click or drag over it, or pick it in the browser).'); return; }
+  const items = selFeatures.size
+    ? [...selFeatures].map(featureById)
+    : [selected.kind === 'sketch' ? sketchById(selected.id) : featureById(selected.id)];
+  const targets = items.filter((it) => it && !(it.type && isCut(it)));
+  if (!targets.length) { flash('A cut or hole has no body of its own to hide.'); return; }
+  const hide = targets.some((it) => !it.hidden);
+  targets.forEach((it) => (it.hidden = hide));
+  flash(`${hide ? 'Hid' : 'Showed'} ${targets.length === 1 ? targets[0].name : targets.length + ' items'}`);
   commit();
 }
 
@@ -967,14 +1132,12 @@ const cutPreviewMat = new THREE.MeshStandardMaterial({ color: 0xe5484d, transpar
 
 function openOp(type, feature) {
   if (mode !== 'idle') return;
-  const base = type === 'extrude'
-    ? { distance: 10, symmetric: false }
-    : { angle: 360, axis: { kind: 'y' } };
-  op = { type, sel: [], editing: null, error: '', ...base };
+  const fieldsOf = (src) => (type === 'extrude' ? { distance: src.distance, symmetric: src.symmetric } : type === 'loft' ? { op: src.op } : { angle: src.angle, axis: src.axis });
+  op = { type, sel: [], editing: null, error: '', ...fieldsOf({ distance: 10, symmetric: false, op: 'fill', angle: 360, axis: { kind: 'y' } }) };
   if (feature) {
     op.editing = feature.id;
     op.sel = feature.profiles.map((r) => ({ s: r.s, p: r.p.slice() }));
-    Object.assign(op, JSON.parse(JSON.stringify(type === 'extrude' ? { distance: feature.distance, symmetric: feature.symmetric } : { angle: feature.angle, axis: feature.axis })));
+    Object.assign(op, JSON.parse(JSON.stringify(fieldsOf(feature))));
     const m = bodyMeshes.get(feature.id);
     if (m) m.visible = false;
   }
@@ -995,15 +1158,15 @@ function cancelOp() {
 
 function applyOp() {
   if (!op || op.error || !op.sel.length) return;
-  const fields = op.type === 'extrude' ? { distance: op.distance, symmetric: op.symmetric } : { angle: op.angle, axis: op.axis };
+  const fields = op.type === 'extrude' ? { distance: op.distance, symmetric: op.symmetric } : op.type === 'loft' ? { op: op.op } : { angle: op.angle, axis: op.axis };
   let f;
   if (op.editing) {
     f = featureById(op.editing);
     Object.assign(f, fields, { profiles: op.sel });
   } else {
-    doc.counters[op.type]++;
+    doc.counters[op.type] = (doc.counters[op.type] || 0) + 1;
     const n = doc.counters[op.type];
-    f = { id: newId(), name: (op.type === 'extrude' ? 'Extrude' : 'Revolve') + n, type: op.type, profiles: op.sel, hidden: false, ...fields };
+    f = { id: newId(), name: { extrude: 'Extrude', revolve: 'Revolve', loft: 'Loft' }[op.type] + n, type: op.type, profiles: op.sel, hidden: false, ...fields };
     doc.features.push(f);
     doc.timeline.push({ kind: 'feature', id: f.id });
     for (const r of op.sel) {
@@ -1019,47 +1182,40 @@ function applyOp() {
   commit();
 }
 
-function opAxisChoices() {
-  const sk = op.sel.length ? sketchById(op.sel[0].s) : null;
-  const choices = [{ value: 'x', label: 'Sketch X axis', axis: { kind: 'x' } }, { value: 'y', label: 'Sketch Y axis', axis: { kind: 'y' } }];
-  if (sk) {
-    sk.entities.filter((e) => e.type === 'line').forEach((e, i) => {
-      choices.push({ value: 'l' + e.id, label: `${e.construction ? 'Construction line' : 'Line'} ${i + 1} (${fmt(e.a[0])}, ${fmt(e.a[1])}) to (${fmt(e.b[0])}, ${fmt(e.b[1])})`, axis: { kind: 'line', id: e.id } });
-    });
-  }
-  return choices;
-}
-
 function renderDialog() {
   const d = $('#dialog');
   d.hidden = false;
-  const isEx = op.type === 'extrude';
+  const title = { extrude: 'EXTRUDE', revolve: 'REVOLVE', loft: 'LOFT' }[op.type];
+  const fields = {
+    extrude: `
+      <label>Distance</label><input id="d-dist" type="number" step="any" value="${op.distance}">
+      <label>Direction</label>
+      <select id="d-dir"><option value="one"${op.symmetric ? '' : ' selected'}>One side</option><option value="sym"${op.symmetric ? ' selected' : ''}>Symmetric</option></select>
+      <label>Operation</label><span class="val" id="d-opname">New Body</span>`,
+    revolve: `
+      <label>Axis</label><select id="d-axis">${['x', 'y', 'z'].map((k) => `<option value="${k}"${op.axis.kind === k ? ' selected' : ''}>${k.toUpperCase()} axis</option>`).join('')}</select>
+      <label>Angle</label><input id="d-angle" type="number" step="any" min="0" max="360" value="${op.angle}">
+      <label>Operation</label><span class="val">New Body</span>`,
+    loft: `
+      <label>Operation</label>
+      <select id="d-loftop"><option value="fill"${op.op === 'fill' ? ' selected' : ''}>Fill (new body)</option><option value="difference"${op.op === 'difference' ? ' selected' : ''}>Difference (cut)</option></select>`,
+  }[op.type];
   d.innerHTML = `
-    <h3>${isEx ? 'EXTRUDE' : 'REVOLVE'}${op.editing ? ' (EDIT)' : ''}</h3>
+    <h3>${title}${op.editing ? ' (EDIT)' : ''}</h3>
     <div class="rows">
       <label>Profiles</label><span class="val" id="d-sel"></span>
-      ${isEx ? `
-        <label>Distance</label><input id="d-dist" type="number" step="any" value="${op.distance}">
-        <label>Direction</label>
-        <select id="d-dir"><option value="one"${op.symmetric ? '' : ' selected'}>One side</option><option value="sym"${op.symmetric ? ' selected' : ''}>Symmetric</option></select>
-      ` : `
-        <label>Axis</label><select id="d-axis"></select>
-        <label>Angle</label><input id="d-angle" type="number" step="any" min="0" max="360" value="${op.angle}">
-      `}
-      <label>Operation</label><span class="val" id="d-opname">New Body</span>
+      ${fields}
       <div class="err" id="d-err"></div>
     </div>
     <div class="actions"><button id="d-cancel">Cancel</button><button id="d-ok" class="ok">OK</button></div>`;
-  if (isEx) {
+  if (op.type === 'extrude') {
     $('#d-dist').addEventListener('input', (e) => { op.distance = parseFloat(e.target.value) || 0; updatePreview(); });
     $('#d-dir').addEventListener('change', (e) => { op.symmetric = e.target.value === 'sym'; updatePreview(); });
-  } else {
+  } else if (op.type === 'revolve') {
     $('#d-angle').addEventListener('input', (e) => { op.angle = parseFloat(e.target.value) || 0; updatePreview(); });
-    $('#d-axis').addEventListener('change', (e) => {
-      const c = opAxisChoices().find((x) => x.value === e.target.value);
-      if (c) op.axis = c.axis;
-      updatePreview();
-    });
+    $('#d-axis').addEventListener('change', (e) => { op.axis = { kind: e.target.value }; updatePreview(); });
+  } else {
+    $('#d-loftop').addEventListener('change', (e) => { op.op = e.target.value; updatePreview(); });
   }
   $('#d-cancel').onclick = cancelOp;
   $('#d-ok').onclick = applyOp;
@@ -1069,17 +1225,15 @@ function renderDialog() {
 
 function refreshDialog() {
   const n = op.sel.length;
-  $('#d-sel').textContent = n ? `${n} selected` : 'Select profiles';
-  if (op.type === 'revolve') {
-    const choices = opAxisChoices();
-    const cur = op.axis.kind === 'line' ? 'l' + op.axis.id : op.axis.kind;
-    $('#d-axis').innerHTML = choices.map((c) => `<option value="${c.value}"${c.value === cur ? ' selected' : ''}>${esc(c.label)}</option>`).join('');
+  $('#d-sel').textContent = op.type === 'loft' ? `${n} of 2 selected` : n ? `${n} selected` : 'Select profiles';
+  if (op.type === 'revolve') $('#d-axis').value = op.axis.kind;
+  if (op.type === 'extrude') {
+    const cut = isCut({ type: 'extrude', symmetric: op.symmetric, distance: op.distance });
+    const name = $('#d-opname');
+    name.textContent = cut ? 'Cut' : 'New Body';
+    name.style.color = cut ? '#c62828' : '';
   }
-  const cut = op.type === 'extrude' && !op.symmetric && op.distance < 0;
-  const name = $('#d-opname');
-  name.textContent = cut ? 'Cut' : 'New Body';
-  name.style.color = cut ? '#c62828' : '';
-  $('#d-ok').disabled = !!op.error || !n;
+  $('#d-ok').disabled = !!op.error || !n || (op.type === 'loft' && n !== 2);
   $('#d-err').textContent = op.error;
 }
 
@@ -1087,16 +1241,20 @@ function updatePreview() {
   if (!op) return;
   gTemp.clear();
   op.error = '';
-  if (op.sel.length) {
+  if (op.type === 'revolve' && op.sel.length) { // keep the axis on one that lies in the sketch plane
+    const ok = validAxes(sketchById(op.sel[0].s));
+    if (ok.length && !ok.includes(op.axis.kind)) op.axis = { kind: ok[0] };
+  }
+  if (op.sel.length && !(op.type === 'loft' && op.sel.length !== 2)) {
     try {
-      const f = { type: op.type, profiles: op.sel, distance: op.distance, symmetric: op.symmetric, angle: op.angle, axis: op.axis };
+      const f = { type: op.type, profiles: op.sel, distance: op.distance, symmetric: op.symmetric, angle: op.angle, axis: op.axis, op: op.op };
       const geometry = featureGeometry(f);
       const cut = isCut(f);
       gTemp.add(new THREE.Mesh(geometry, cut ? cutPreviewMat : previewMat));
       if (cut) {
         const box = geometry.boundingBox;
         const touches = [...bodyMeshes.values()].some((m) => m.visible && m.geometry.boundingBox.intersectsBox(box));
-        if (!touches) op.error = 'Nothing to cut: a negative distance erases material from existing bodies';
+        if (!touches) op.error = 'Nothing to cut: this removes material from existing bodies, and none are in the way';
       }
       if (op.type === 'revolve') {
         const sk = sketchById(op.sel[0].s);
@@ -1124,16 +1282,6 @@ function opHover(ev) {
 }
 
 function opClick(ev) {
-  // revolve: a click on a sketch line sets the axis
-  if (op.type === 'revolve' && op.sel.length) {
-    const sk = sketchById(op.sel[0].s);
-    const hit = planePoint(ev, sk.frame);
-    if (hit) {
-      const lines = { ...sk, entities: sk.entities.filter((e) => e.type === 'line') };
-      const e = pickEntity(lines, hit.local, hit.wpp * 0.6);
-      if (e) { op.axis = { kind: 'line', id: e.id }; updatePreview(); return; }
-    }
-  }
   setRay(ev);
   const hits = raycaster.intersectObjects(profileEntries.map((e) => e.mesh), false);
   if (!hits.length) return;
@@ -1145,10 +1293,8 @@ function opClick(ev) {
   const existing = op.sel.findIndex((r) => r.s === entry.sk.id && profileAt(profs, r.p) === idx);
   if (existing >= 0) op.sel.splice(existing, 1);
   else {
-    if (op.type === 'revolve' && op.sel.length && op.sel[0].s !== entry.sk.id) {
-      op.sel = [];
-      op.axis = { kind: 'y' };
-    }
+    if (op.type === 'revolve' && op.sel.length && op.sel[0].s !== entry.sk.id) op.sel = [];
+    if (op.type === 'loft' && op.sel.length >= 2) op.sel.shift(); // keep the two most recent
     op.sel.push({ s: entry.sk.id, p });
   }
   refreshProfileStyles();
@@ -1176,7 +1322,7 @@ function renderTree() {
     const sel = selected && selected.kind === 'feature' && selected.id === f.id;
     const err = featureErrors.get(f.id);
     const cut = isCut(f);
-    const label = cut ? `${f.name} (cut)` : `Body${++bodyNo} (${f.name})`;
+    const label = cut ? `${f.name} (${f.type === 'hole' ? 'hole' : 'cut'})` : `Body${++bodyNo} (${f.name})`;
     const eye = cut ? '<span class="eye"></span>' : `<button class="eye${f.hidden ? ' off' : ''}" data-act="eye-f" title="Show/hide">&#9673;</button>`;
     row(`child${sel ? ' sel' : ''}`, `${eye}<span class="name${f.hidden ? ' off' : ''}${err ? ' err' : ''}" title="${esc(err || label)}">${esc(label)}</span><button class="del" data-act="del-f" title="Delete">&#10005;</button>`, `data-kind="feature" data-id="${f.id}"`);
   });
@@ -1195,6 +1341,7 @@ function renderTimeline() {
 }
 
 function select(kind, id) {
+  selFeatures.clear();
   selected = { kind, id };
   refreshSelectionHighlight();
   renderTree();
@@ -1206,7 +1353,8 @@ function editItem(kind, id) {
   if (kind === 'sketch') startSketch(sketchById(id));
   else {
     const f = featureById(id);
-    if (f && f.type !== 'import') openOp(f.type, f);
+    if (f && (f.type === 'hole' || f.type === 'screw')) openPlace(f.type, f);
+    else if (f && f.type !== 'import') openOp(f.type, f);
   }
 }
 
@@ -1256,10 +1404,66 @@ $('#tl-items').addEventListener('dblclick', (ev) => {
 // Input
 // ======================================================================
 let down = null;
-canvas.addEventListener('pointerdown', (ev) => { down = { x: ev.clientX, y: ev.clientY, button: ev.button }; });
+let dragging = false;
+const canMarquee = () => mode === 'idle' || (mode === 'sketch' && tool === 'select');
+
+function marqueeRect(a, b) {
+  return { x0: Math.min(a.x, b.clientX), y0: Math.min(a.y, b.clientY), x1: Math.max(a.x, b.clientX), y1: Math.max(a.y, b.clientY) };
+}
+
+function drawMarquee(r) {
+  const vp = $('#viewport').getBoundingClientRect(), m = $('#marquee');
+  m.hidden = false;
+  Object.assign(m.style, { left: r.x0 - vp.left + 'px', top: r.y0 - vp.top + 'px', width: r.x1 - r.x0 + 'px', height: r.y1 - r.y0 + 'px' });
+}
+
+function clientPoint(v) {
+  const p = v.clone().project(camera), r = canvas.getBoundingClientRect();
+  return [r.left + ((p.x + 1) / 2) * r.width, r.top + ((1 - p.y) / 2) * r.height];
+}
+
+// Selects what the dragged rectangle touches: bodies when nothing is being edited, curves in a sketch.
+function boxSelect(r, add) {
+  const hits = (pts) => {
+    const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+    return Math.min(...xs) <= r.x1 && Math.max(...xs) >= r.x0 && Math.min(...ys) <= r.y1 && Math.max(...ys) >= r.y0;
+  };
+  if (mode === 'sketch') {
+    if (!add) selEnts.clear();
+    for (const e of S.entities) {
+      if (hits(entityPolyline(e).pts.map((p) => clientPoint(new THREE.Vector3(...toWorld(S.frame, p[0], p[1])))))) selEnts.add(e.id);
+    }
+    rebuildSketches();
+    return;
+  }
+  const ids = [];
+  for (const [id, mesh] of bodyMeshes) {
+    if (!mesh.visible) continue;
+    const b = mesh.geometry.boundingBox;
+    const corners = [];
+    for (const x of [b.min.x, b.max.x]) for (const y of [b.min.y, b.max.y]) for (const z of [b.min.z, b.max.z]) corners.push(clientPoint(new THREE.Vector3(x, y, z)));
+    if (hits(corners)) ids.push(id);
+  }
+  if (!add) selFeatures.clear();
+  ids.forEach((id) => selFeatures.add(id));
+  selected = selFeatures.size ? { kind: 'feature', id: [...selFeatures][0] } : null;
+  refreshSelectionHighlight();
+  renderTree();
+  renderTimeline();
+  flash(selFeatures.size ? `${selFeatures.size} ${selFeatures.size === 1 ? 'body' : 'bodies'} selected` : 'Nothing selected');
+}
+
+canvas.addEventListener('pointerdown', (ev) => { down = { x: ev.clientX, y: ev.clientY, button: ev.button }; dragging = false; });
 canvas.addEventListener('pointerup', (ev) => {
   if (!down || down.button !== 0 || ev.button !== 0) return;
   const moved = Math.hypot(ev.clientX - down.x, ev.clientY - down.y);
+  if (dragging) {
+    boxSelect(marqueeRect(down, ev), ev.shiftKey);
+    $('#marquee').hidden = true;
+    dragging = false;
+    down = null;
+    return;
+  }
   down = null;
   if (moved > 5) return;
   if (mode === 'sketch') sketchClick(ev);
@@ -1270,14 +1474,22 @@ canvas.addEventListener('pointerup', (ev) => {
     }
   } else if (mode === 'op') opClick(ev);
   else if (mode === 'project') projectClick(ev);
+  else if (mode === 'place') placeClick(ev);
   else if (mode === 'idle') {
     setRay(ev);
     const hit = raycaster.intersectObjects([...bodyMeshes.values()].filter((m) => m.visible), false)[0];
     if (hit) select('feature', hit.object.userData.featureId);
-    else { selected = null; refreshSelectionHighlight(); renderTree(); renderTimeline(); }
+    else { selected = null; selFeatures.clear(); refreshSelectionHighlight(); renderTree(); renderTimeline(); }
   }
 });
 canvas.addEventListener('pointermove', (ev) => {
+  if (down && down.button === 0 && (ev.buttons & 1) && canMarquee()) {
+    if (dragging || Math.hypot(ev.clientX - down.x, ev.clientY - down.y) > 5) {
+      dragging = true;
+      drawMarquee(marqueeRect(down, ev));
+    }
+    return;
+  }
   if (ev.buttons) return;
   if (mode === 'sketch') sketchMove(ev);
   else if (mode === 'pickPlane') pickPlaneHover(ev);
@@ -1290,6 +1502,9 @@ $('#t-extrude').onclick = () => openOp('extrude');
 $('#t-revolve').onclick = () => openOp('revolve');
 $('#t-project').onclick = () => (mode === 'project' ? cancelProject() : openProject());
 $('#t-hide').onclick = toggleHideSelected;
+$('#t-loft').onclick = () => openOp('loft');
+$('#t-hole').onclick = () => openPlace('hole');
+$('#t-screw').onclick = () => openPlace('screw');
 document.querySelectorAll('.sketch-tools [data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
 $('#s-construction').onclick = toggleConstruction;
 $('#s-delete').onclick = deleteSelectedEntities;
@@ -1324,6 +1539,7 @@ window.addEventListener('keydown', (ev) => {
   if (ev.key === 'Escape') {
     if (mode === 'op') cancelOp();
     else if (mode === 'project') cancelProject();
+    else if (mode === 'place') cancelPlace();
     else if (mode === 'pickPlane') { hoverClear(); setMode('idle'); }
     else if (mode === 'sketch') {
       if (draw) cancelDrawing();
@@ -1335,6 +1551,7 @@ window.addEventListener('keydown', (ev) => {
   if (ev.key === 'Enter') {
     if (mode === 'op') { applyOp(); ev.preventDefault(); }
     else if (mode === 'project') { applyProject(); ev.preventDefault(); }
+    else if (mode === 'place') { applyPlace(); ev.preventDefault(); }
     else if (mode === 'sketch') { draw ? cancelDrawing() : finishSketch(); ev.preventDefault(); }
     return;
   }
@@ -1352,6 +1569,8 @@ window.addEventListener('keydown', (ev) => {
     if (k === 's') enterPickPlane();
     else if (k === 'e') openOp('extrude');
     else if (k === 'p') openProject();
+    else if (k === 'l') openOp('loft');
+    else if (k === 'o') openPlace('hole');
     else if (k === 'h') toggleHideSelected();
     else if (ev.key === 'Delete' || ev.key === 'Backspace') {
       if (selected && selected.kind === 'feature') deleteFeature(selected.id);
@@ -1590,12 +1809,36 @@ function cubeHit(ev) {
   cubeRay.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), cubeCamera);
   return cubeRay.intersectObject(cube, false)[0] || null;
 }
+// Dragging the cube orbits the camera; a plain click snaps to the face, edge or corner.
+let cubeDrag = null;
+function orbitBy(dx, dy) {
+  fly = null;
+  const off = camera.position.clone().sub(controls.target);
+  const s = new THREE.Spherical().setFromVector3(off);
+  s.theta -= dx * 0.01;
+  s.phi = Math.min(Math.max(s.phi - dy * 0.01, 0.02), Math.PI - 0.02);
+  camera.position.copy(controls.target).add(off.setFromSpherical(s));
+}
+cubeCanvas.addEventListener('pointerdown', (ev) => {
+  cubeDrag = { x: ev.clientX, y: ev.clientY, moved: false };
+  cubeCanvas.setPointerCapture(ev.pointerId);
+});
 cubeCanvas.addEventListener('pointermove', (ev) => {
+  if (cubeDrag && (ev.buttons & 1)) {
+    if (!cubeDrag.moved && Math.hypot(ev.clientX - cubeDrag.x, ev.clientY - cubeDrag.y) < 4) return;
+    cubeDrag.moved = true;
+    orbitBy(ev.clientX - cubeDrag.x, ev.clientY - cubeDrag.y);
+    cubeDrag.x = ev.clientX;
+    cubeDrag.y = ev.clientY;
+    return;
+  }
   const h = cubeHit(ev);
   cubeHover = h ? h.face.materialIndex : -1;
 });
 cubeCanvas.addEventListener('pointerleave', () => (cubeHover = -1));
 cubeCanvas.addEventListener('click', (ev) => {
+  if (cubeDrag && cubeDrag.moved) { cubeDrag = null; return; }
+  cubeDrag = null;
   const h = cubeHit(ev);
   if (!h) return;
   // near an edge or corner of the cube: look from that edge/corner instead of the face
@@ -1635,6 +1878,7 @@ window.tiara = {
   step: () => buildStep([...bodyMeshes.values()].map((m, i) => ({ name: 'Body' + (i + 1), positions: m.geometry.attributes.position.array, planar: m.geometry.userData.planar }))),
   cameraDir: () => camera.position.clone().sub(controls.target).normalize().toArray(),
   hoverNormal: () => (hoverPlane ? hoverPlane.frame.n : null),
+  load: (text) => { loadDoc(text); },
   volumes: () => [...bodyMeshes.values()].map((m) => {
     const p = m.geometry.attributes.position.array;
     let v = 0;

@@ -41,12 +41,29 @@
           <svg viewBox="0 0 32 32"><path d="M16 3v26" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/><path d="M16 7c8 0 12 3 12 9s-4 9-12 9z" fill="#cfd8e3" stroke="currentColor" stroke-width="1.6"/><path d="M16 7c-3 0-5 3-5 9s2 9 5 9" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M26 6l3 5-5 0z" fill="currentColor"/></svg>
           <span>Revolve</span>
         </button>
+        <button class="tool" id="t-loft" title="Loft between two profiles (L)">
+          <svg viewBox="0 0 32 32"><rect x="5" y="22" width="22" height="6" rx="1" fill="#cfd8e3" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="6" r="3.5" fill="#cfd8e3" stroke="currentColor" stroke-width="1.6"/><path d="M5 22L12.5 7M27 22L19.5 7" stroke="currentColor" stroke-width="1.6" fill="none"/></svg>
+          <span>Loft</span>
+        </button>
         <button class="tool" id="t-project" title="Project a sketch onto the top of the object (P)">
           <svg viewBox="0 0 32 32"><rect x="6" y="18" width="20" height="9" fill="#cfd8e3" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 12v5m-3-2l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
           <span>Project</span>
         </button>
       </div>
       <div class="label">CREATE</div>
+    </div>
+    <div class="group">
+      <div class="buttons">
+        <button class="tool" id="t-hole" title="Hole, optionally threaded (O)">
+          <svg viewBox="0 0 32 32"><rect x="5" y="8" width="22" height="18" fill="#cfd8e3" stroke="currentColor" stroke-width="1.6"/><rect x="12" y="8" width="8" height="18" fill="#fff" stroke="currentColor" stroke-width="1.4"/><path d="M12 12l8 2M12 16l8 2M12 20l8 2" stroke="currentColor" stroke-width="1.2"/></svg>
+          <span>Hole</span>
+        </button>
+        <button class="tool" id="t-screw" title="Screw">
+          <svg viewBox="0 0 32 32"><path d="M9 4h14l3 4-3 4H9L6 8z" fill="#cfd8e3" stroke="currentColor" stroke-width="1.5"/><rect x="12" y="12" width="8" height="16" fill="#cfd8e3" stroke="currentColor" stroke-width="1.5"/><path d="M12 15l8 2M12 19l8 2M12 23l8 2" stroke="currentColor" stroke-width="1.2"/></svg>
+          <span>Screw</span>
+        </button>
+      </div>
+      <div class="label">FASTENERS</div>
     </div>
     <div class="group">
       <div class="buttons">
@@ -102,6 +119,7 @@
       <button data-view="home" title="Home view">Home</button>
     </div>
     <div id="dim" hidden></div>
+    <div id="marquee" hidden></div>
     <div id="dialog" hidden></div>
     <div id="hint"></div>
   </section>
