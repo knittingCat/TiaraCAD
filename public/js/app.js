@@ -2052,8 +2052,7 @@ const UI_KEY = 'tiaracad-ui';
 function setInterface(ui) {
   const cad = ui === 'cad';
   document.body.dataset.ui = cad ? 'cad' : 'shapes';
-  $('#shape-toolbar').hidden = cad;
-  $('#toolbar').hidden = !cad;
+  $('#toolbar').hidden = !cad; // the shape bar stays: in CAD it only shows undo/redo, settings and the Import/Export menus (see style.css)
   $('#shape-palette').hidden = cad;
   document.querySelector('.palette-heading').hidden = cad;
   $('#tree').hidden = !cad;

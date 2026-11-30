@@ -104,3 +104,12 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #marquee[hidden] { display: none; }
 
 #status { display: flex; justify-content: space-between; padding: 3px 10px; background: #3b4350; color: #dfe4ea; font-size: 11px; }
+
+/* CAD editor: the top bar keeps only Undo/Redo, Settings (units) and the Import/Export file menus */
+body[data-ui="cad"] #shape-toolbar .toolbar-group[aria-label="Shapes"],
+body[data-ui="cad"] #shape-toolbar .toolbar-group[aria-label="Position"],
+body[data-ui="cad"] #shape-toolbar .toolbar-group[aria-label="Helpers"],
+body[data-ui="cad"] #shape-toolbar #duplicate-shapes,
+body[data-ui="cad"] #shape-toolbar #delete-shapes,
+body[data-ui="cad"] #shape-toolbar #workplane-tool,
+body[data-ui="cad"] #shape-toolbar #reset-workplane { display: none !important; }
