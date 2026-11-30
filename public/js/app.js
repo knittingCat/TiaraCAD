@@ -534,6 +534,8 @@ function setMode(m) {
   $('#t-hole').classList.toggle('active', m === 'place' && pl.type === 'hole');
   $('#t-screw').classList.toggle('active', m === 'place' && pl.type === 'screw');
   $('#t-text').classList.toggle('active', m === 'place' && pl.type === 'text');
+  planeMeshes.forEach((p) => (p.visible = m === 'pickPlane' || (m === 'place' && pl.type === 'text')));
+  gOrigin.children.forEach(child => { if (child.isLine && child !== ground) child.visible = m !== 'idle'; });
   $('#t-move').classList.toggle('active', m === 'move');
   planeMeshes.forEach((p) => (p.visible = m === 'pickPlane' || (m === 'place' && (pl.type === 'text' || pl.type === 'svg'))));
   snapMarker.visible = false;

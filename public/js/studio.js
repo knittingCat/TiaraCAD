@@ -11,6 +11,7 @@ import {
   frameFromNormal,
   frameMatrix,
 } from "./geometry.js";
+import { mountObjectTools } from "./object-tools.js";
 import { mountPivot } from "./pivot.js";
 import { mountShortcuts } from "./shortcuts.js";
 import { svgGeometry } from "./svg-import.js";
@@ -196,7 +197,7 @@ export function mountStudio(api) {
     label.position.set(-60, 0.03, 82);
     scene.add(label);
   }
-  const outline = new THREE.Box3Helper(new THREE.Box3(), 0x7757df);
+  const outline = new THREE.Box3Helper(new THREE.Box3(), 0x00a8c5);
   outline.visible = false;
   scene.add(outline);
   const selected = () =>
@@ -488,48 +489,41 @@ export function mountStudio(api) {
     transform([a], new THREE.Matrix4().makeTranslation(...delta));
     finish();
   };
-  $("#slice-shape").onclick = () => {
+  function sliceAtHeight(height) {
     const items = requireItems();
     if (!items) return;
-    const bounds = boxOf(items);
-    dialog(
-      "Slice at height",
-      `<p>Keep the part below this height and give it a flat top. Height is measured from the base workplane.</p><label>Height (mm)<input name="height" type="number" step="any" value="${((bounds.max.y + bounds.min.y) / 2).toFixed(2)}" required></label>`,
-      (data) => {
-        const height = Number(data.get("height"));
-        if (
-          !Number.isFinite(height) ||
-          items.some(
-            (x) =>
-              height <= x.m.geometry.boundingBox.min.y ||
-              height >= x.m.geometry.boundingBox.max.y,
-          )
-        )
-          throw new Error("Choose a height inside every selected shape.");
-        const results = items.map(({ f, m }) => {
-          const b = m.geometry.boundingBox,
-            s = b.getSize(new THREE.Vector3());
-          const tool = new THREE.BoxGeometry(
-            s.x + 2,
-            height - b.min.y + 1,
-            s.z + 2,
-          ).toNonIndexed();
-          tool.translate(
-            (b.min.x + b.max.x) / 2,
-            (height + b.min.y - 1) / 2,
-            (b.min.z + b.max.z) / 2,
-          );
-          return { f, g: boolean(m.geometry, tool, INTERSECTION) };
-        });
-        for (const { f, g } of results) {
-          Object.assign(f, { type: "solid", ...serializeGeometry(g) });
-          delete f.matrix;
-          delete f.children;
-        }
-        finish();
-      },
-    );
-  };
+    if (
+      !Number.isFinite(height) ||
+      items.some(
+        (x) =>
+          height <= x.m.geometry.boundingBox.min.y ||
+          height >= x.m.geometry.boundingBox.max.y,
+      )
+    )
+      throw new Error("Choose a height inside every selected shape.");
+    const results = items.map(({ f, m }) => {
+      const b = m.geometry.boundingBox,
+        s = b.getSize(new THREE.Vector3());
+      const tool = new THREE.BoxGeometry(
+        s.x + 2,
+        height - b.min.y + 1,
+        s.z + 2,
+      ).toNonIndexed();
+      tool.translate(
+        (b.min.x + b.max.x) / 2,
+        (height + b.min.y - 1) / 2,
+        (b.min.z + b.max.z) / 2,
+      );
+      return { f, g: boolean(m.geometry, tool, INTERSECTION) };
+    });
+    for (const { f, g } of results) {
+      Object.assign(f, { type: "solid", ...serializeGeometry(g) });
+      delete f.matrix;
+      delete f.children;
+    }
+    finish();
+  }
+  $("#slice-shape").onclick = () => {};
   function groupShapes(mode = "union") {
     const items = requireItems(2);
     if (!items) return;
@@ -697,7 +691,7 @@ export function mountStudio(api) {
     (e) => {
       if (api.getMode() !== "idle" || e.button !== 0) return;
       if (e.ctrlKey || e.metaKey) return;
-      if (pivotTool?.pointerDown(e)) {
+      if (objectTools?.pointerDown(e)) {
         e.stopImmediatePropagation();
         return;
       }
@@ -752,16 +746,71 @@ export function mountStudio(api) {
     e.preventDefault();
     const box = boxOf(items),
       center = box.getCenter(new THREE.Vector3());
-    if (kind.startsWith("rotate") && api.getDoc().pivot)
-      center.fromArray(api.getDoc().pivot);
+    const orbit = pivotTool.getState();
+    if (kind.startsWith("rotate") && orbit) center.copy(orbit.center);
     const horizontal = new THREE.Plane(new THREE.Vector3(0, 1, 0), -box.min.y);
     api.setRay(e);
     const start = api.raycaster.ray.intersectPlane(
       horizontal,
       new THREE.Vector3(),
     );
+    const definition = handleDefs.find((d) => d.id === kind);
+    const scaleAxes = definition?.axes || [],
+      at = definition?.at || [0, 0, 0];
+    const handleWorld = new THREE.Vector3(
+      ...at.map((sign, i) =>
+        sign < 0
+          ? box.min.getComponent(i)
+          : sign > 0
+            ? box.max.getComponent(i)
+            : box.getCenter(new THREE.Vector3()).getComponent(i),
+      ),
+    );
+    if (kind === "scale-height") handleWorld.y = box.max.y;
+    const verticalNormal = camera.position.clone().sub(center);
+    verticalNormal.y = 0;
+    if (verticalNormal.lengthSq() < 1e-8) verticalNormal.set(0, 0, 1);
+    verticalNormal.normalize();
+    const dragPlane =
+      kind === "scale-height" || kind === "lift"
+        ? new THREE.Plane().setFromNormalAndCoplanarPoint(
+            verticalNormal,
+            handleWorld,
+          )
+        : horizontal;
+    const dragStart = api.raycaster.ray.intersectPlane(
+      dragPlane,
+      new THREE.Vector3(),
+    );
+    const screenCenter = projectPoint(center);
+    const rotationNormal = new THREE.Vector3(
+      kind === "rotate-x" ? 1 : 0,
+      kind === "rotate" ? 1 : 0,
+      kind === "rotate-z" ? 1 : 0,
+    );
+    const rotationPlane = rotationNormal.lengthSq()
+      ? new THREE.Plane().setFromNormalAndCoplanarPoint(rotationNormal, center)
+      : null;
+    const rotationPoint = rotationPlane
+      ? api.raycaster.ray.intersectPlane(rotationPlane, new THREE.Vector3())
+      : null;
+    const rotationVector = rotationPoint?.sub(center).normalize();
     gesture = {
       kind,
+      rotationNormal,
+      rotationPlane,
+      rotationVector,
+      definition,
+      scaleAxes,
+      at,
+      handleWorld,
+      dragPlane,
+      dragStart,
+      screenCenter,
+      startAngle: Math.atan2(
+        e.clientY - screenCenter.y,
+        e.clientX - screenCenter.x,
+      ),
       items,
       center,
       box,
@@ -805,36 +854,91 @@ export function mountStudio(api) {
           0,
           Math.round(delta.z / snap) * snap,
         );
-      } else if (g.kind === "lift")
-        mat.makeTranslation(0, Math.round((-dy * 0.2) / snap) * snap, 0);
-      else {
-        let change;
+      } else if (g.kind === "lift") {
+        api.setRay(e);
+        const point = api.raycaster.ray.intersectPlane(
+          g.dragPlane,
+          new THREE.Vector3(),
+        );
+        if (!point || !g.dragStart) return;
+        const height = Math.round((point.y - g.dragStart.y) / snap) * snap;
+        mat.makeTranslation(0, height, 0);
+        feedback.textContent = `${height.toFixed(2)} mm`;
+      } else {
+        let change,
+          pivot = g.center.clone();
         if (g.kind.startsWith("rotate")) {
-          const step = e.shiftKey ? 45 : 1,
-            angle = (Math.round(dx / 3 / step) * step * Math.PI) / 180;
-          change =
-            g.kind === "rotate-x"
-              ? new THREE.Matrix4().makeRotationX(angle)
-              : g.kind === "rotate-z"
-                ? new THREE.Matrix4().makeRotationZ(angle)
-                : new THREE.Matrix4().makeRotationY(angle);
-        } else {
-          const k = Math.max(0.02, 1 + (dx - dy) / 120);
-          change = e.shiftKey
-            ? new THREE.Matrix4().makeScale(k, k, k)
-            : new THREE.Matrix4().makeScale(
-                g.kind === "scale-height" ? 1 : k,
-                g.kind === "scale-base" ? 1 : k,
-                g.kind === "scale-height" ? 1 : k,
+          const axis =
+            g.kind === "rotate-x" ? "x" : g.kind === "rotate-z" ? "z" : "y";
+          const normal = new THREE.Vector3();
+          normal[axis] = 1;
+          let angle =
+            -(
+              Math.atan2(
+                e.clientY - g.screenCenter.y,
+                e.clientX - g.screenCenter.x,
+              ) - g.startAngle
+            ) *
+            (Math.sign(normal.dot(camera.position.clone().sub(g.center))) || 1);
+          if (g.rotationPlane && g.rotationVector) {
+            api.setRay(e);
+            const point = api.raycaster.ray.intersectPlane(
+              g.rotationPlane,
+              new THREE.Vector3(),
+            );
+            if (point) {
+              const vector = point.sub(g.center).normalize();
+              angle = Math.atan2(
+                g.rotationNormal.dot(g.rotationVector.clone().cross(vector)),
+                g.rotationVector.dot(vector),
               );
-        }
-        const pivot = g.center.clone();
-        if (g.kind.startsWith("scale") && !e.altKey) {
-          pivot.y = g.box.min.y;
-          if (g.kind !== "scale-height") {
-            pivot.x = g.box.min.x;
-            pivot.z = g.box.min.z;
+            }
           }
+          angle = Math.atan2(Math.sin(angle), Math.cos(angle));
+          const step = ((e.shiftKey ? 45 : 1) * Math.PI) / 180;
+          angle = Math.round(angle / step) * step;
+          change = new THREE.Matrix4().makeRotationAxis(normal, angle);
+          feedback.textContent = `${Math.round((angle * 180) / Math.PI)}°`;
+        } else {
+          api.setRay(e);
+          const point = api.raycaster.ray.intersectPlane(
+            g.dragPlane,
+            new THREE.Vector3(),
+          );
+          if (!point || !g.dragStart) return;
+          const delta = point.sub(g.dragStart),
+            scale = new THREE.Vector3(1, 1, 1),
+            center = g.box.getCenter(new THREE.Vector3());
+          pivot.copy(center);
+          for (const axis of g.scaleAxes) {
+            const i = ["x", "y", "z"].indexOf(axis),
+              sign = g.at[i] || 1;
+            const edge = sign > 0 ? g.box.max[axis] : g.box.min[axis];
+            pivot[axis] = e.altKey
+              ? center[axis]
+              : sign > 0
+                ? g.box.min[axis]
+                : g.box.max[axis];
+            const span = edge - pivot[axis];
+            const movement = Math.round(delta[axis] / snap) * snap;
+            scale[axis] = Math.max(0.001, (span + movement) / span);
+          }
+          if (!e.altKey) {
+            pivot.y = g.box.min.y;
+          }
+          if (e.shiftKey) {
+            const factors = g.scaleAxes.map((axis) => scale[axis]);
+            const k = factors.reduce(
+              (a, b) => (Math.abs(b - 1) > Math.abs(a - 1) ? b : a),
+              1,
+            );
+            scale.set(k, k, k);
+          }
+          change = new THREE.Matrix4().makeScale(...scale);
+          const size = g.box.getSize(new THREE.Vector3()).multiply(scale);
+          feedback.textContent = g.scaleAxes
+            .map((axis) => `${size[axis].toFixed(2)} mm`)
+            .join(" × ");
         }
         mat
           .makeTranslation(...pivot)
@@ -843,6 +947,9 @@ export function mountStudio(api) {
             new THREE.Matrix4().makeTranslation(...pivot.clone().negate()),
           );
       }
+      feedback.hidden = false;
+      feedback.style.left = `${e.clientX - canvas.getBoundingClientRect().left + 18}px`;
+      feedback.style.top = `${e.clientY - canvas.getBoundingClientRect().top + 18}px`;
       g.items.forEach(
         (x, i) =>
           (x.f.matrix = new THREE.Matrix4()
@@ -860,6 +967,8 @@ export function mountStudio(api) {
       e.stopImmediatePropagation();
       const moved = gesture.moved;
       gesture = null;
+      feedback.hidden = true;
+      protractor.hidden = true;
       controls.enabled = true;
       if (canvas.hasPointerCapture(e.pointerId))
         canvas.releasePointerCapture(e.pointerId);
@@ -873,6 +982,8 @@ export function mountStudio(api) {
       if (!gesture) return;
       gesture.items.forEach((x, i) => (x.f.matrix = gesture.matrices[i]));
       gesture = null;
+      feedback.hidden = true;
+      protractor.hidden = true;
       controls.enabled = true;
       api.rebuild();
     },
@@ -880,42 +991,140 @@ export function mountStudio(api) {
   );
   const handles = $("#shape-handles");
   const handleDefs = [
-    ["scale-base", "Resize footprint", "↔"],
-    ["scale", "Scale shape", "↗"],
-    ["scale-height", "Resize height", "↕"],
-    ["lift", "Lift shape", "▲"],
-    ["rotate", "Rotate on workplane", "⤾"],
-    ["rotate-x", "Rotate around X", "⤾"],
-    ["rotate-z", "Rotate around Y", "⤾"],
+    {
+      id: "scale",
+      title: "Resize width and depth",
+      axes: ["x", "z"],
+      at: [1, -1, 1],
+      style: "corner",
+    },
+    {
+      id: "scale-nw",
+      title: "Resize width and depth",
+      axes: ["x", "z"],
+      at: [-1, -1, -1],
+      style: "corner",
+    },
+    {
+      id: "scale-ne",
+      title: "Resize width and depth",
+      axes: ["x", "z"],
+      at: [1, -1, -1],
+      style: "corner",
+    },
+    {
+      id: "scale-sw",
+      title: "Resize width and depth",
+      axes: ["x", "z"],
+      at: [-1, -1, 1],
+      style: "corner",
+    },
+    {
+      id: "scale-base",
+      title: "Resize width",
+      axes: ["x"],
+      at: [1, -1, 0],
+      style: "edge",
+    },
+    {
+      id: "scale-west",
+      title: "Resize width",
+      axes: ["x"],
+      at: [-1, -1, 0],
+      style: "edge",
+    },
+    {
+      id: "scale-depth",
+      title: "Resize depth",
+      axes: ["z"],
+      at: [0, -1, 1],
+      style: "edge",
+    },
+    {
+      id: "scale-back",
+      title: "Resize depth",
+      axes: ["z"],
+      at: [0, -1, -1],
+      style: "edge",
+    },
+    {
+      id: "scale-height",
+      title: "Resize height",
+      axes: ["y"],
+      at: [0, 1, 0],
+      style: "height",
+    },
+    { id: "lift", title: "Lift shape", at: [0, 1, 0], style: "lift" },
+    { id: "rotate", title: "Rotate on workplane", style: "rotation" },
+    { id: "rotate-x", title: "Rotate around X", style: "rotation" },
+    { id: "rotate-z", title: "Rotate around Y", style: "rotation" },
   ];
-  handles.innerHTML = handleDefs
-    .map(
-      ([kind, title, label]) =>
-        `<button class="shape-handle ${kind}" data-handle="${kind}" title="${title}. Drag to adjust." aria-label="${title}">${label}</button>`,
-    )
-    .join("");
+  const arrow =
+    '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 24a11 11 0 1 1 17-3" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="m19 20 7 5 2-8" fill="currentColor"/></svg>';
+  handles.innerHTML =
+    '<svg class="selection-guides"><polygon class="selection-footprint"/><line class="height-guide"/></svg>' +
+    handleDefs
+      .map(
+        (d) =>
+          `<button class="shape-handle ${d.style}" data-handle="${d.id}" title="${d.title}" aria-label="${d.title}">${d.style === "rotation" ? arrow : ""}</button>`,
+      )
+      .join("") +
+    '<svg class="orbit-arcs" aria-label="Choose rotation axis">' +
+    ["x", "y", "z"]
+      .map(
+        (axis) =>
+          `<path class="orbit-hit" data-rotation-axis="${axis}"/><path class="orbit-arc axis-${axis}" data-rotation-axis="${axis}" tabindex="0" role="button" aria-label="Rotate around ${axis === "y" ? "Z" : axis === "z" ? "Y" : "X"} axis"><title>Rotate around ${axis === "y" ? "Z" : axis === "z" ? "Y" : "X"}</title></path>`,
+      )
+      .join("") +
+    '</svg><svg class="rotation-protractor" hidden viewBox="0 0 180 180"><circle cx="90" cy="90" r="78"/>' +
+    Array.from(
+      { length: 72 },
+      (_, i) =>
+        `<line x1="90" y1="${i % 9 === 0 ? 5 : 10}" x2="90" y2="${i % 9 === 0 ? 21 : 15}" transform="rotate(${i * 5} 90 90)"/>`,
+    ).join("") +
+    '</svg><output class="handle-feedback" hidden></output>';
+  const feedback = handles.querySelector(".handle-feedback"),
+    protractor = handles.querySelector(".rotation-protractor");
   handles.addEventListener("pointerdown", (e) => {
-    const b = e.target.closest("[data-handle]");
-    if (b) {
+    const arc = e.target.closest("[data-rotation-axis]"),
+      button = e.target.closest("[data-handle]");
+    if (arc || button) {
       e.stopPropagation();
-      startGesture(e, b.dataset.handle);
+      const kind = arc
+        ? arc.dataset.rotationAxis === "y"
+          ? "rotate"
+          : `rotate-${arc.dataset.rotationAxis}`
+        : button.dataset.handle;
+      startGesture(e, kind);
+      if (kind.startsWith("rotate")) {
+        protractor.hidden = false;
+        const point = gesture?.screenCenter;
+        if (point) {
+          const rect = canvas.getBoundingClientRect();
+          protractor.style.left = `${point.x - rect.left}px`;
+          protractor.style.top = `${point.y - rect.top}px`;
+        }
+      }
     }
   });
   function update() {
     const items = selected(),
       panel = $("#shape-inspector");
     panel.hidden = !items.length;
-    outline.visible = !!items.length;
+    outline.visible = false;
     handles.hidden = !items.length;
+    const available = [...api.getMeshes().values()].filter(
+      (m) => m.visible,
+    ).length;
     for (const [id, enabled] of [
-      ["group-shapes", items.length > 1],
-      ["ungroup-shapes", items.some((x) => x.f.children)],
-      ["align-shapes", items.length > 1],
-      ["align-xy", items.length > 1],
-      ["stack-shapes", items.length === 2],
-      ["slice-shape", items.length > 0],
-      ["duplicate-shapes", items.length > 0],
-      ["delete-shapes", items.length > 0],
+      ["group-shapes", available > 1],
+      ["ungroup-shapes", api.getDoc().features.some((f) => f.children)],
+      ["align-shapes", available > 1],
+      ["align-xy", available > 1],
+      ["stack-shapes", available > 1],
+      ["slice-shape", available > 0],
+      ["duplicate-shapes", available > 0],
+      ["delete-shapes", available > 0],
     ])
       $("#" + id).disabled = !enabled;
     if (!items.length) return;
@@ -973,48 +1182,144 @@ export function mountStudio(api) {
         }),
     );
   }
+  function projectPoint(point) {
+    const p = point.clone().project(camera),
+      rect = canvas.getBoundingClientRect();
+    return {
+      x: rect.left + ((p.x + 1) * rect.width) / 2,
+      y: rect.top + ((1 - p.y) * rect.height) / 2,
+      z: p.z,
+    };
+  }
+  const handleRay = new THREE.Raycaster();
   function positionHandles() {
-    const items = selected();
+    const items = selected(),
+      rect = canvas.getBoundingClientRect();
     if (
       items.length &&
       !items.some((x) => x.f.locked) &&
       api.getMode() === "idle"
     ) {
-      const b = boxOf(items),
-        c = b.getCenter(new THREE.Vector3()),
-        r = canvas.getBoundingClientRect();
-      const positions = [
-        [b.min.x, b.min.y, b.min.z],
-        [b.max.x, b.min.y, b.max.z],
-        [c.x, b.max.y, c.z],
-        [c.x, b.max.y, c.z],
-        [c.x, b.min.y, b.min.z],
-        [b.max.x, c.y, c.z],
-        [c.x, c.y, b.max.z],
-      ];
-      const pivot = api.getDoc().pivot;
-      if (pivot) {
-        const p = new THREE.Vector3(...pivot);
-        positions[4] = p
-          .clone()
-          .add(new THREE.Vector3(0, 0, -15))
-          .toArray();
-        positions[5] = p
-          .clone()
-          .add(new THREE.Vector3(15, 0, 0))
-          .toArray();
-        positions[6] = p
-          .clone()
-          .add(new THREE.Vector3(0, 15, 0))
-          .toArray();
+      handles.hidden = false;
+      const box = boxOf(items),
+        center = box.getCenter(new THREE.Vector3()),
+        screenCenter = projectPoint(center),
+        orbit = pivotTool.getState();
+      const base = [
+        [-1, -1],
+        [1, -1],
+        [1, 1],
+        [-1, 1],
+      ].map(([x, z]) =>
+        projectPoint(
+          new THREE.Vector3(
+            x < 0 ? box.min.x : box.max.x,
+            box.min.y,
+            z < 0 ? box.min.z : box.max.z,
+          ),
+        ),
+      );
+      handles
+        .querySelector(".selection-footprint")
+        .setAttribute(
+          "points",
+          base.map((p) => `${p.x - rect.left},${p.y - rect.top}`).join(" "),
+        );
+      const top = projectPoint(
+          new THREE.Vector3(center.x, box.max.y, center.z),
+        ),
+        bottom = projectPoint(new THREE.Vector3(center.x, box.min.y, center.z)),
+        line = handles.querySelector(".height-guide");
+      for (const [k, v] of Object.entries({
+        x1: bottom.x - rect.left,
+        y1: bottom.y - rect.top,
+        x2: top.x - rect.left,
+        y2: top.y - rect.top - 36,
+      }))
+        line.setAttribute(k, v);
+      for (const def of handleDefs) {
+        let p,
+          occluded = false;
+        if (def.style === "rotation") {
+          const point =
+            def.id === "rotate"
+              ? new THREE.Vector3(center.x, box.min.y, box.max.z)
+              : def.id === "rotate-x"
+                ? new THREE.Vector3(box.max.x, center.y, center.z)
+                : new THREE.Vector3(center.x, center.y, box.max.z);
+          p = projectPoint(point);
+          const d = new THREE.Vector2(
+            p.x - screenCenter.x,
+            p.y - screenCenter.y,
+          ).normalize();
+          p.x += d.x * 24;
+          p.y += d.y * 24;
+        } else {
+          const world = new THREE.Vector3(
+            ...def.at.map((sign, i) =>
+              sign < 0
+                ? box.min.getComponent(i)
+                : sign > 0
+                  ? box.max.getComponent(i)
+                  : center.getComponent(i),
+            ),
+          );
+          p = projectPoint(world);
+          if (def.style === "edge" || def.style === "corner") {
+            const direction = world.clone().sub(camera.position),
+              distance = direction.length();
+            handleRay.set(camera.position, direction.normalize());
+            const hit = handleRay.intersectObjects(
+              items.map((x) => x.m),
+              false,
+            )[0];
+            occluded = !!hit && hit.distance < distance - 0.01;
+          }
+        }
+        if (def.id === "lift") p.y -= 38;
+        const el = handles.querySelector(`[data-handle="${def.id}"]`);
+        el.style.left = `${p.x - rect.left}px`;
+        el.style.top = `${p.y - rect.top}px`;
+        el.hidden = p.z > 1 || !!orbit || occluded;
       }
-      handleDefs.forEach(([kind], i) => {
-        const p = new THREE.Vector3(...positions[i]).project(camera),
-          el = handles.querySelector(`[data-handle="${kind}"]`);
-        el.style.left = `${((p.x + 1) * r.width) / 2}px`;
-        el.style.top = `${((1 - p.y) * r.height) / 2 + (kind === "lift" ? -50 : kind === "rotate" ? 32 : 0)}px`;
-        el.hidden = p.z > 1;
-      });
+      const arcs = handles.querySelector(".orbit-arcs");
+      arcs.hidden = !orbit;
+      if (orbit) {
+        const radius = Math.max(
+          orbit.box.getSize(new THREE.Vector3()).length() * 0.55,
+          12,
+        );
+        for (const axis of ["x", "y", "z"]) {
+          const points = Array.from({ length: 81 }, (_, i) => {
+            const t = ((i / 80) * 1.7 + 0.12) * Math.PI,
+              p = orbit.center.clone();
+            if (axis === "x") {
+              p.y += Math.cos(t) * radius;
+              p.z += Math.sin(t) * radius;
+            } else if (axis === "y") {
+              p.x += Math.cos(t) * radius;
+              p.z += Math.sin(t) * radius;
+            } else {
+              p.x += Math.cos(t) * radius;
+              p.y += Math.sin(t) * radius;
+            }
+            return projectPoint(p);
+          });
+          arcs
+            .querySelectorAll(`[data-rotation-axis="${axis}"]`)
+            .forEach((path) =>
+              path.setAttribute(
+                "d",
+                points
+                  .map(
+                    (p, i) =>
+                      `${i ? "L" : "M"}${p.x - rect.left},${p.y - rect.top}`,
+                  )
+                  .join(" "),
+              ),
+            );
+        }
+      }
     } else handles.hidden = true;
     requestAnimationFrame(positionHandles);
   }
@@ -1025,7 +1330,87 @@ export function mountStudio(api) {
     if (JSON.stringify(saved) !== JSON.stringify(plane)) syncPlane(saved);
   });
   syncPlane(api.getDoc().workplane || frameFromNormal([0, 1, 0]));
+  const objectTools = mountObjectTools({
+    ...api,
+    cancelOtherTools: () => {
+      pickingPlane = false;
+      shortcuts.cancel();
+      pivotTool.cancelPicking();
+    },
+  });
+  const directUngroup = $("#ungroup-shapes").onclick;
+  const directGroup = $("#group-shapes").onclick;
+  for (const [id, name, count, firstLabel, secondLabel] of [
+    [
+      "group-shapes",
+      "Group",
+      2,
+      "Click the first shape.",
+      "Click the shape to group it with.",
+    ],
+    ["ungroup-shapes", "Ungroup", 1, "Click the group to ungroup."],
+    [
+      "align-xy",
+      "Align XY",
+      2,
+      "Click the shape to move.",
+      "Click the reference shape.",
+    ],
+    [
+      "stack-shapes",
+      "Bottom to top",
+      2,
+      "Click the shape to place on top.",
+      "Click the supporting shape.",
+    ],
+    ["duplicate-shapes", "Duplicate", 1, "Click the shape to duplicate."],
+    ["delete-shapes", "Delete", 1, "Click the shape to delete."],
+  ]) {
+    const button = $("#" + id),
+      apply = button.onclick;
+    button.onclick = () =>
+      objectTools.begin({
+        name,
+        count,
+        button,
+        firstLabel,
+        secondLabel,
+        complete: (ids) => {
+          api.select(ids);
+          apply();
+        },
+      });
+  }
+  $("#align-shapes").onclick = () =>
+    objectTools.begin({
+      name: "Align",
+      count: 2,
+      button: $("#align-shapes"),
+      firstLabel: "Click the shape to move.",
+      secondLabel: "Click the reference shape.",
+      settings:
+        '<label>Axis<select name="axis"><option value="xyz">All axes</option><option value="x">X</option><option value="z">Y</option><option value="y">Z · height</option></select></label><label>Alignment<select name="anchor"><option value="center">Center</option><option value="min">Minimum</option><option value="max">Maximum</option></select></label>',
+      complete: (ids, data) => {
+        api.select(ids);
+        align([...data.get("axis")], data.get("anchor"));
+      },
+    });
+  $("#slice-shape").onclick = () =>
+    objectTools.begin({
+      name: "Slice at height",
+      count: 1,
+      button: $("#slice-shape"),
+      firstLabel: "Set the cut height, then click the shape.",
+      settings:
+        '<label>Height above base (mm)<input name="height" type="number" step="any" value="10" required></label>',
+      complete: (ids, data) => {
+        api.select(ids);
+        sliceAtHeight(Number(data.get("height")));
+      },
+    });
   const shortcuts = mountShortcuts({
+    directUngroup,
+    directGroup,
     ...api,
     selected,
     boxOf,
@@ -1045,6 +1430,7 @@ export function mountStudio(api) {
   });
   const pivotTool = mountPivot({
     ...api,
+    objectTools,
     requireItems,
     transform,
     finish,
@@ -1062,6 +1448,8 @@ export function mountStudio(api) {
   positionHandles();
   Object.assign(window.tiara, {
     addShape,
+    refreshHandles: positionHandles,
+    pickObject: objectTools.pick,
     selectShapes: (ids) => api.select(ids),
     shapeBounds: () =>
       [...api.getMeshes()].map(([id, m]) => ({

@@ -16,7 +16,10 @@ export function mountLibrary(api) {
     cloud = null,
     loading = false,
     revision = 0,
-    timer;
+    timer,
+    syncing = false,
+    retryTimer;
+  const pending = new Map();
   try {
     library = JSON.parse(localStorage.getItem(KEY) || "[]");
     active = localStorage.getItem(ACTIVE);
@@ -48,6 +51,8 @@ export function mountLibrary(api) {
         data: api.serialize(),
         thumbnail: existing?.thumbnail || null,
         cloudOwner: existing?.cloudOwner || null,
+        dirty: true,
+        revision: revision + 1,
       };
     try {
       api.getMeshes();
@@ -62,6 +67,7 @@ export function mountLibrary(api) {
     library.unshift(entry);
     persist();
     revision++;
+    enqueue(entry);
     return entry;
   }
   function schedule() {
@@ -70,8 +76,8 @@ export function mountLibrary(api) {
     status("Saving…");
     timer = setTimeout(() => {
       capture();
-      status("Saved on this device");
-      if (user && cloud) saveCloud(false);
+      if (!user) status("Saved on this device");
+      if (!user) status("Saved on this device · log in for autosave");
       render();
     }, 650);
   }
@@ -134,8 +140,10 @@ export function mountLibrary(api) {
       x.name += " copy";
       x.cloudOwner = null;
       x.updatedAt = Date.now();
+      x.dirty = true;
       library.unshift(x);
       persist();
+      enqueue(x);
       render();
       return;
     }
@@ -193,46 +201,69 @@ export function mountLibrary(api) {
       loading = false;
     }
   }
-  async function saveCloud(interactive = true) {
-    if (!user) {
-      if (interactive) $("#account-dialog").showModal();
+  function enqueue(entry) {
+    if (
+      !entry ||
+      !user ||
+      !cloud ||
+      (entry.cloudOwner && entry.cloudOwner !== user.uid)
+    )
       return;
-    }
-    if (!cloud) {
-      notify(
-        "Cloud connection is unavailable. Your design is saved on this device.",
-      );
-      return;
-    }
-    const entry = capture();
-    if (!entry) return;
-    const savedRevision = revision;
-    status("Saving to cloud…");
+    pending.set(entry.id, entry);
+    flush();
+  }
+  async function flush() {
+    if (syncing || !user || !cloud || !pending.size) return;
+    syncing = true;
+    const uid = user.uid;
     try {
-      const payload = JSON.stringify(entry.data);
-      if (new TextEncoder().encode(payload).length > 800000)
-        throw new Error(
-          "This design is too large for cloud storage. Download a .tiara backup instead.",
-        );
-      await cloud.setDoc(
-        cloud.doc(cloud.db, "users", user.uid, "designs", entry.id),
-        {
-          name: entry.name,
-          updatedAt: entry.updatedAt,
-          document: payload,
-          thumbnail: entry.thumbnail || null,
-        },
-      );
-      entry.cloudOwner = user.uid;
-      persist();
-      if (savedRevision === revision) status("Saved to cloud");
-      render();
-    } catch (err) {
-      status("Saved locally · cloud save failed");
-      if (interactive) notify(`Cloud save failed: ${err.message}`);
+      while (pending.size && user?.uid === uid) {
+        const [id, entry] = pending.entries().next().value;
+        pending.delete(id);
+        const payload = JSON.stringify(entry.data);
+        if (new TextEncoder().encode(payload).length > 800000) {
+          status("Design too large for cloud · saved on device");
+          continue;
+        }
+        status("Saving to cloud…");
+        try {
+          await cloud.setDoc(cloud.doc(cloud.db, "users", uid, "designs", id), {
+            name: entry.name,
+            updatedAt: entry.updatedAt,
+            document: payload,
+            thumbnail: entry.thumbnail || null,
+          });
+          const latest = library.find((x) => x.id === id);
+          if (latest) {
+            latest.cloudOwner = uid;
+            if (latest.revision === entry.revision) {
+              latest.dirty = false;
+              if (active === id) status("All changes saved");
+            }
+          }
+          persist();
+          render();
+        } catch (error) {
+          if (!pending.has(id)) pending.set(id, entry);
+          status("Saved on device · waiting to sync");
+          clearTimeout(retryTimer);
+          retryTimer = setTimeout(flush, 5000);
+          break;
+        }
+      }
+    } finally {
+      syncing = false;
+      if (user && user.uid !== uid && pending.size) flush();
     }
   }
-  $("#cloud-save").onclick = () => saveCloud();
+  $("#cloud-save").hidden = true;
+  window.addEventListener("online", flush);
+  document.addEventListener("visibilitychange", () => {
+    if (document.visibilityState === "hidden" && !$("#home-page").hidden) {
+      clearTimeout(timer);
+      capture();
+    } else flush();
+  });
   const authDialog = $("#account-dialog");
   authDialog.querySelector(".close-dialog").onclick = () => authDialog.close();
   $("#account-button").onclick = async () => {
@@ -294,9 +325,20 @@ export function mountLibrary(api) {
         ...auth,
         ...db,
         auth: auth.getAuth(instance),
-        db: db.getFirestore(instance),
+        db: (() => {
+          try {
+            return db.initializeFirestore(instance, {
+              localCache: db.persistentLocalCache({
+                tabManager: db.persistentMultipleTabManager(),
+              }),
+            });
+          } catch {
+            return db.getFirestore(instance);
+          }
+        })(),
       };
       auth.onAuthStateChanged(cloud.auth, async (current) => {
+        pending.clear();
         user = current;
         const accountButton = $("#account-button"),
           label = user ? "Log out" : "Log in";
@@ -318,6 +360,7 @@ export function mountLibrary(api) {
                   data: JSON.parse(d.document),
                   thumbnail: d.thumbnail,
                   cloudOwner: user.uid,
+                  dirty: false,
                 };
               const existing = library.find((x) => x.id === record.id);
               if (!existing || remote.updatedAt > existing.updatedAt) {
@@ -326,8 +369,10 @@ export function mountLibrary(api) {
               }
             }
             persist();
+            for (const entry of library)
+              if (entry.dirty || !entry.cloudOwner) enqueue(entry);
             notify(
-              `Signed in as ${user.email || "your account"}. Designs sync when you edit.`,
+              `Signed in as ${user.email || "your account"}. Cloud autosave is on.`,
             );
           } catch (e) {
             notify(`Could not load cloud designs: ${e.message}`);
