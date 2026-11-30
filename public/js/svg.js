@@ -37,7 +37,7 @@ export function svgEntities(parsed, widthMm, center) {
     const n = pts.length;
     for (let i = 0; i < (closed ? n : n - 1); i++) {
       const a = map(pts[i]), b = map(pts[(i + 1) % n]);
-      if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-9) out.push({ type: 'line', a, b, construction: true }); // lines only: construction lines are not shaded as profiles
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) > 1e-9) out.push({ type: 'line', a, b, construction: false, noFill: true }); // solid lines that never shade as profiles
     }
   }
   return out;

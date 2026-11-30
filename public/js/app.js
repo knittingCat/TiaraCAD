@@ -1247,7 +1247,7 @@ function applyPlace() {
     gTemp.clear();
     $('#dialog').hidden = true;
     setMode('idle');
-    flash(`Imported ${entities.length} lines from ${svgData.name}. Use Extrude on the shaded shapes.`);
+    flash(`Imported ${entities.length} lines from ${svgData.name}. They are lines only, not filled.`);
     commit();
     return;
   }

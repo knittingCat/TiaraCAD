@@ -220,7 +220,7 @@ export function computeProfiles(entities) {
     holeCandidates.push({ loop, area });
   }
   const segs = entities
-    .filter((e) => e.type === 'line' && !e.construction && Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]) > EPS)
+    .filter((e) => e.type === 'line' && !e.construction && !e.noFill && Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]) > EPS)
     .map((e) => [e.a, e.b]);
   if (segs.length >= 3) {
     const { faces, outers } = lineFaces(segs);
