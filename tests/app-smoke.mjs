@@ -478,3 +478,31 @@ console.log(
 );
 
 assert.equal(uncaughtErrors.length, 0, "No unhandled UI errors");
+key("Escape");
+document.querySelector("#create-design").click();
+document.querySelector('[data-shape="Box"]').click();
+assert.equal(window.tiara.doc.features.length, 0);
+const ghostPoint = window.tiara.screen(19, 0, -12);
+document
+  .querySelector("#view")
+  .dispatchEvent(
+    new window.MouseEvent("pointermove", {
+      clientX: ghostPoint[0],
+      clientY: ghostPoint[1],
+      buttons: 0,
+      bubbles: true,
+    }),
+  );
+assert.equal(window.tiara.doc.features.length, 0);
+pointer("pointerdown", ...ghostPoint);
+pointer("pointerup", ...ghostPoint);
+assert.equal(window.tiara.stats().bodies, 1);
+assert.ok(Math.abs(window.tiara.shapeBounds()[0].min[0] - 9) < 1e-5);
+press("z");
+assert.equal(window.tiara.stats().bodies, 0);
+press("z", true);
+assert.equal(window.tiara.stats().bodies, 1);
+assert.equal(uncaughtErrors.length, 0);
+console.log(
+  "PASS free-mouse ghost placement integrates with the real editor and undo/redo",
+);

@@ -14,7 +14,7 @@ The existing `tlib install knittingCat/TiaraCAD`, `tiaracad`, and `tiaracad-stop
 
 ## Shape editor
 
-- **Shapes:** drag a box, cylinder, sphere, cone, roof, wedge, torus, or pyramid from the right palette. Click a palette shape to add it at the workplane origin.
+- **Shapes:** drag a box, cylinder, sphere, cone, roof, wedge, torus, or pyramid from the right palette. Or click a palette shape, move the translucent ghost freely over the workplane, and click to place it. Escape cancels without creating anything. Ghost placement follows grid snap and custom workplanes.
 - **Tool flow:** click a tool first, click the first shape, then the reference shape to apply it. Align opens nine visual alignment dots after the two picks; Slice has a cut-height setting in its picking panel. Unary tools need one object.
 - **Select:** click a shape, Shift-click to add/remove shapes, or drag a rectangle in empty space. Selection order matters for placement tools.
 - **On-shape controls:** white corner squares resize width/depth, black midpoint handles resize one axis, the white top square changes height, and the black cone lifts. Curved arrows rotate, with a protractor while dragging. Drag a shape to move it, footprint/height handles to resize, the lift handle to raise it, or any of three rotation handles. Exact dimensions and color are editable in the shape inspector. Shift snaps rotation to 45°, constrains moves to one axis, and makes scaling uniform. Alt scales about the center or drags a copy.
@@ -91,6 +91,7 @@ Live Firebase verification also confirmed email account creation, owner cloud sa
 
 - `public/js/app.js`: original CAD engine, scene, sketch tools, file import/export, undo/redo.
 - `public/js/studio.js`: shape editor, geometry operations, workplanes, direct handles.
+- `public/js/shape-placement.js`: free-mouse ghost placement, cancellation, and drag-and-drop preview.
 - `public/js/align.js`: visual alignment dots, non-destructive hover previews, reference selection, and axis alignment.
 - `public/js/object-tools.js`: tool-first object picking and inline settings.
 - `public/js/pivot.js`: shape-to-shape center rotation with visual axis arcs.

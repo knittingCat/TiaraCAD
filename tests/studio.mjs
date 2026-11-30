@@ -436,3 +436,148 @@ for (const axis of ["x", "y", "z"])
 console.log(
   "PASS all nine edge/center dots and L shortcut use selection bounds without altering unrelated axes",
 );
+click("create-design");
+const emptyBeforeGhost = JSON.stringify(doc),
+  commitsBeforeGhost = commits;
+document.querySelector('[data-shape="Box"]').click();
+let ghost = api.scene.children.find((x) => x.name === "Shape placement ghost");
+assert.ok(ghost);
+assert.equal(doc.features.length, 0);
+assert.equal(commits, commitsBeforeGhost);
+function hover(world) {
+  const point = screen(...world);
+  canvas.dispatchEvent(
+    new window.MouseEvent("pointermove", {
+      clientX: point[0],
+      clientY: point[1],
+      buttons: 0,
+      bubbles: true,
+    }),
+  );
+  return point;
+}
+hover([13.3, 0, -17.8]);
+assert.equal(ghost.visible, true);
+let ghostPosition = new T.Vector3().setFromMatrixPosition(ghost.matrix);
+assert.ok(ghostPosition.distanceTo(new T.Vector3(13, 0, -18)) < 1e-5);
+const placeAt = hover([-22.2, 0, 9.7]);
+assert.equal(JSON.stringify(doc), emptyBeforeGhost);
+assert.equal(commits, commitsBeforeGhost);
+const ghostMatrix = ghost.matrix.toArray();
+pointer(canvas, "pointerdown", ...placeAt);
+pointer(canvas, "pointerup", ...placeAt);
+assert.equal(doc.features.length, 1);
+assert.equal(commits, commitsBeforeGhost + 1);
+assert.deepEqual(Array.from(doc.features[0].matrix), Array.from(ghostMatrix));
+assert.equal(
+  api.scene.children.some((x) => x.name === "Shape placement ghost"),
+  false,
+);
+console.log(
+  "PASS palette click arms a freely moving, snapped ghost; only the placement click creates one shape and one undo step",
+);
+const cancelBefore = JSON.stringify(doc);
+document.querySelector('[data-shape="Sphere"]').click();
+ghost = api.scene.children.find((x) => x.name === "Shape placement ghost");
+let disposed = 0;
+ghost.children[0].geometry.addEventListener("dispose", () => disposed++);
+hover([5, 0, 5]);
+document.body.dispatchEvent(
+  new window.KeyboardEvent("keydown", {
+    key: "Escape",
+    bubbles: true,
+    cancelable: true,
+  }),
+);
+assert.equal(JSON.stringify(doc), cancelBefore);
+assert.equal(disposed, 1);
+assert.equal(
+  api.scene.children.some((x) => x.name === "Shape placement ghost"),
+  false,
+);
+console.log(
+  "PASS Escape cancels placement, frees ghost geometry, and leaves the design untouched",
+);
+document.querySelector('[data-shape="Box"]').click();
+hover([7, 0, 9]);
+canvas.dispatchEvent(new window.MouseEvent("pointerleave"));
+ghost = api.scene.children.find((x) => x.name === "Shape placement ghost");
+assert.equal(ghost.visible, false);
+hover([8, 0, 10]);
+assert.equal(ghost.visible, true);
+document.querySelector('[data-shape="Cylinder"]').click();
+assert.equal(
+  api.scene.children.filter((x) => x.name === "Shape placement ghost").length,
+  1,
+);
+assert.equal(JSON.stringify(doc), cancelBefore);
+tool("delete-shapes", [doc.features[0].id]);
+assert.equal(
+  api.scene.children.some((x) => x.name === "Shape placement ghost"),
+  false,
+);
+console.log(
+  "PASS ghost hides outside the canvas, returns on movement, switches shapes, and cancels when another tool starts",
+);
+// Preview and placement share the same matrix on a vertical face workplane.
+doc.workplane = { o: [30, 0, 0], u: [0, 0, -1], v: [0, 1, 0], n: [1, 0, 0] };
+api.commit();
+document.querySelector('[data-shape="Box"]').click();
+const facePoint = hover([30, 15.3, -8.2]);
+ghost = api.scene.children.find((x) => x.name === "Shape placement ghost");
+assert.ok(
+  new T.Vector3()
+    .setFromMatrixPosition(ghost.matrix)
+    .distanceTo(new T.Vector3(30, 15, -8)) < 1e-5,
+);
+pointer(canvas, "pointerdown", ...facePoint);
+pointer(canvas, "pointerup", ...facePoint);
+assert.ok(Math.abs(bounds(doc.features[0].id).min.x - 30) < 1e-5);
+console.log(
+  "PASS ghost and final shape stay grounded on the selected face workplane",
+);
+click("reset-workplane");
+const dragStore = new Map(),
+  transfer = {
+    setData: (k, v) => dragStore.set(k, v),
+    getData: (k) => dragStore.get(k) || "",
+    effectAllowed: "",
+    dropEffect: "",
+  };
+function dragEvent(target, type, world) {
+  const e = new window.Event(type, { bubbles: true, cancelable: true }),
+    point = screen(...world);
+  Object.assign(e, {
+    dataTransfer: transfer,
+    clientX: point[0],
+    clientY: point[1],
+  });
+  target.dispatchEvent(e);
+  return e;
+}
+const beforeDrop = doc.features.length;
+dragEvent(
+  document.querySelector('[data-shape="Cone"]'),
+  "dragstart",
+  [0, 0, 0],
+);
+assert.equal(
+  dragEvent(canvas, "dragover", [24, 0, -15]).defaultPrevented,
+  true,
+);
+assert.equal(doc.features.length, beforeDrop);
+dragEvent(canvas, "drop", [24, 0, -15]);
+dragEvent(
+  document.querySelector('[data-shape="Cone"]'),
+  "dragend",
+  [24, 0, -15],
+);
+assert.equal(doc.features.length, beforeDrop + 1);
+assert.equal(doc.features.at(-1).shape, "Cone");
+assert.equal(
+  api.scene.children.some((x) => x.name === "Shape placement ghost"),
+  false,
+);
+console.log(
+  "PASS drag-and-drop keeps a live ghost and creates exactly one shape on drop",
+);
