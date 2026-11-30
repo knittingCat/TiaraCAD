@@ -1,0 +1,13 @@
+{
+  "name": "tiaracad",
+  "version": "2.0.0",
+  "private": true,
+  "description": "A friendly shape-based 3D design studio",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --experimental-vm-modules tests/geometry.mjs && node --experimental-vm-modules tests/studio.mjs && node --experimental-vm-modules tests/app-smoke.mjs"
+  },
+  "devDependencies": {
+    "jsdom": "^31.0.1"
+  }
+}

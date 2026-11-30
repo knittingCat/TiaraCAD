@@ -1,0 +1,1073 @@
+import * as THREE from "three";
+import {
+  Brush,
+  Evaluator,
+  ADDITION,
+  INTERSECTION,
+  SUBTRACTION,
+} from "three-bvh-csg";
+import {
+  computePlanarFlags,
+  frameFromNormal,
+  frameMatrix,
+} from "./geometry.js";
+import { mountPivot } from "./pivot.js";
+import { mountShortcuts } from "./shortcuts.js";
+import { svgGeometry } from "./svg-import.js";
+import { decorateTools } from "./icons.js";
+import { mountLibrary } from "./library.js";
+
+const $ = (s) => document.querySelector(s);
+const colors = [
+  "#ef6b62",
+  "#f4b64d",
+  "#56bca1",
+  "#6488ed",
+  "#a27be5",
+  "#ed87b4",
+];
+export const SHAPES = [
+  "Box",
+  "Cylinder",
+  "Sphere",
+  "Cone",
+  "Roof",
+  "Wedge",
+  "Torus",
+  "Pyramid",
+];
+const clean = (g) => {
+  const n = g.index ? g.toNonIndexed() : g;
+  n.computeBoundingBox();
+  n.computeBoundingSphere();
+  return computePlanarFlags(n);
+};
+function boolean(a, b, op) {
+  const evaluator = new Evaluator();
+  evaluator.attributes = ["position", "normal"];
+  evaluator.useGroups = false;
+  const A = new Brush(a.clone()),
+    B = new Brush(b.clone());
+  A.updateMatrixWorld();
+  B.updateMatrixWorld();
+  return clean(evaluator.evaluate(A, B, op).geometry);
+}
+export function shapeGeometry(f) {
+  let g;
+  if (f.type === "solid") {
+    g = new THREE.BufferGeometry();
+    g.setAttribute(
+      "position",
+      new THREE.Float32BufferAttribute(f.positions, 3),
+    );
+    if (f.normals)
+      g.setAttribute("normal", new THREE.Float32BufferAttribute(f.normals, 3));
+    else g.computeVertexNormals();
+  } else {
+    switch (f.shape) {
+      case "Cylinder":
+        g = new THREE.CylinderGeometry(10, 10, 20, 64);
+        break;
+      case "Sphere":
+        g = new THREE.SphereGeometry(10, 48, 32);
+        break;
+      case "Cone":
+        g = new THREE.ConeGeometry(10, 20, 64);
+        break;
+      case "Pyramid":
+        g = new THREE.ConeGeometry(14.142, 20, 4);
+        g.rotateY(Math.PI / 4);
+        break;
+      case "Torus":
+        g = new THREE.TorusGeometry(7, 3, 24, 64);
+        g.rotateX(Math.PI / 2);
+        break;
+      case "Roof":
+      case "Wedge": {
+        const s = new THREE.Shape();
+        s.moveTo(-10, -10);
+        s.lineTo(10, -10);
+        s.lineTo(f.shape === "Roof" ? 0 : -10, 10);
+        s.closePath();
+        g = new THREE.ExtrudeGeometry(s, { depth: 20, bevelEnabled: false });
+        g.translate(0, 0, -10);
+        break;
+      }
+      default:
+        g = new THREE.BoxGeometry(20, 20, 20);
+    }
+    g.computeBoundingBox();
+    g.translate(0, -g.boundingBox.min.y, 0);
+  }
+  if (f.matrix) {
+    const matrix = new THREE.Matrix4().fromArray(f.matrix);
+    g.applyMatrix4(matrix);
+    if (matrix.determinant() < 0) {
+      if (g.index) g = g.toNonIndexed();
+      for (const attribute of Object.values(g.attributes)) {
+        const n = attribute.itemSize;
+        for (let i = 0; i < attribute.count; i += 3)
+          for (let k = 0; k < n; k++) {
+            const a = (i + 1) * n + k,
+              b = (i + 2) * n + k,
+              value = attribute.array[a];
+            attribute.array[a] = attribute.array[b];
+            attribute.array[b] = value;
+          }
+      }
+    }
+  }
+  return clean(g);
+}
+
+export function mountStudio(api) {
+  const { scene, camera, canvas, controls, ground } = api;
+  for (const id of [
+    "btn-redo",
+    "btn-undo",
+    "delete-shapes",
+    "duplicate-shapes",
+  ])
+    $("#shape-toolbar").prepend($("#" + id));
+  for (const id of ["btn-open", "btn-save", "btn-stl", "btn-step"])
+    $("#shape-toolbar").append($("#" + id));
+  $("#btn-open").textContent = "Import";
+  $("#btn-save").textContent = "Download";
+  $("#btn-stl").textContent = "Export STL";
+  const nav = document.createElement("div");
+  nav.className = "view-navigation";
+  nav.innerHTML =
+    '<button data-nav="home" title="Fit design" aria-label="Fit design">⌂</button><button data-nav="in" title="Zoom in" aria-label="Zoom in">+</button><button data-nav="out" title="Zoom out" aria-label="Zoom out">−</button><button data-nav="top" title="Top view" aria-label="Top view">▱</button>';
+  $("#viewport").append(nav);
+  nav.onclick = (e) => {
+    const kind = e.target.closest("[data-nav]")?.dataset.nav;
+    if (kind === "home" || kind === "top") api.setView(kind);
+    else if (kind) {
+      camera.position
+        .sub(controls.target)
+        .multiplyScalar(kind === "in" ? 0.8 : 1.25)
+        .add(controls.target);
+      camera.updateProjectionMatrix();
+    }
+  };
+
+  let plane = frameFromNormal([0, 1, 0]),
+    pickingPlane = false,
+    gesture = null;
+  let snap = 1;
+  const planeGrid = new THREE.GridHelper(200, 200, 0x9d83e4, 0xcac1e9);
+  planeGrid.material.transparent = true;
+  planeGrid.material.opacity = 0.55;
+  planeGrid.visible = false;
+  scene.add(planeGrid);
+  const board = new THREE.Mesh(
+    new THREE.PlaneGeometry(200, 200),
+    new THREE.MeshBasicMaterial({
+      color: 0xc7eaf4,
+      transparent: true,
+      opacity: 0.5,
+      side: THREE.DoubleSide,
+      depthWrite: false,
+    }),
+  );
+  board.rotation.x = -Math.PI / 2;
+  board.position.y = -0.02;
+  scene.add(board);
+  ground.geometry.dispose();
+  ground.geometry = new THREE.GridHelper(200, 200, 0x8bb9cf, 0xc5deea).geometry;
+  ground.material.opacity = 0.65;
+  const labelCanvas = document.createElement("canvas");
+  labelCanvas.width = 1024;
+  labelCanvas.height = 128;
+  const labelContext = labelCanvas.getContext("2d");
+  if (labelContext) {
+    labelContext.font = "bold 88px sans-serif";
+    labelContext.fillStyle = "#75b4ca";
+    labelContext.fillText("Workplane", 0, 100);
+    const label = new THREE.Mesh(
+      new THREE.PlaneGeometry(70, 9),
+      new THREE.MeshBasicMaterial({
+        map: new THREE.CanvasTexture(labelCanvas),
+        transparent: true,
+        depthWrite: false,
+      }),
+    );
+    label.rotation.x = -Math.PI / 2;
+    label.position.set(-60, 0.03, 82);
+    scene.add(label);
+  }
+  const outline = new THREE.Box3Helper(new THREE.Box3(), 0x7757df);
+  outline.visible = false;
+  scene.add(outline);
+  const selected = () =>
+    api
+      .ids()
+      .map((id) => ({
+        f: api.getDoc().features.find((f) => f.id === id),
+        m: api.getMeshes().get(id),
+      }))
+      .filter((x) => x.f && x.m && x.m.visible);
+  const boxOf = (items) =>
+    items.reduce(
+      (box, x) => box.union(x.m.geometry.boundingBox),
+      new THREE.Box3(),
+    );
+  const serializeGeometry = (g) => ({
+    positions: Array.from(g.attributes.position.array),
+    normals: Array.from(g.attributes.normal.array),
+  });
+  function transform(items, matrix) {
+    editable(items);
+    for (const { f } of items)
+      f.matrix = new THREE.Matrix4()
+        .multiplyMatrices(
+          matrix,
+          new THREE.Matrix4().fromArray(
+            f.matrix || new THREE.Matrix4().toArray(),
+          ),
+        )
+        .toArray();
+    api.rebuild();
+  }
+  function editable(items) {
+    // Capture the evaluated shape so transformations include legacy cuts and imports.
+    for (const { f, m } of items)
+      if (!["shape", "solid"].includes(f.type)) {
+        Object.assign(f, { type: "solid", ...serializeGeometry(m.geometry) });
+        delete f.matrix;
+      }
+    return items;
+  }
+  function requireItems(n = 1) {
+    const items = selected();
+    if (items.some((x) => x.f.locked)) {
+      api.flash("Unlock the selected shapes first (Ctrl/Command + L).");
+      return null;
+    }
+    if (items.length < n) {
+      api.flash(
+        `Select ${n === 1 ? "a shape" : `at least ${n} shapes`}. Shift-click to select in order.`,
+      );
+      return null;
+    }
+    return items;
+  }
+  function finish() {
+    api.commit();
+    update();
+  }
+  function addShape(shape, event) {
+    if (api.getMode() !== "idle")
+      return api.flash("Finish the current tool first.");
+    let point = new THREE.Vector3(...plane.o);
+    if (event) {
+      api.setRay(event);
+      api.raycaster.ray.intersectPlane(
+        new THREE.Plane().setFromNormalAndCoplanarPoint(
+          new THREE.Vector3(...plane.n),
+          point,
+        ),
+        point,
+      );
+    }
+    const local = point.clone().sub(new THREE.Vector3(...plane.o));
+    const u = new THREE.Vector3(...plane.u),
+      v = new THREE.Vector3(...plane.v);
+    const x = Math.round(local.dot(u) / snap) * snap,
+      z = Math.round(local.dot(v) / snap) * snap;
+    const matrix = frameMatrix(plane).multiply(
+      new THREE.Matrix4().makeRotationX(Math.PI / 2),
+    );
+    matrix.setPosition(
+      new THREE.Vector3(...plane.o).addScaledVector(u, x).addScaledVector(v, z),
+    );
+    const id = api.newId(),
+      f = {
+        id,
+        type: "shape",
+        name: shape,
+        shape,
+        color: colors[SHAPES.indexOf(shape) % colors.length],
+        matrix: matrix.toArray(),
+      };
+    const doc = api.getDoc();
+    doc.features.push(f);
+    doc.timeline.push({ kind: "feature", id });
+    api.select([id]);
+    finish();
+  }
+  const icons = {
+    Box: '<path d="m16 9 17 9v20L16 48 0 38V18Z"/>',
+    Cylinder:
+      '<path d="M0 16v25c0 12 34 12 34 0V16Z"/><ellipse cx="17" cy="16" rx="17" ry="8"/>',
+    Sphere: '<circle cx="18" cy="28" r="18"/>',
+    Cone: '<path d="m18 7 18 36c-9 11-27 11-36 0Z"/>',
+    Roof: '<path d="m0 36 16-26 20 12v24L16 54Z"/>',
+    Wedge: '<path d="m0 43 0-31 34 31-17 10Z"/>',
+    Torus:
+      '<ellipse cx="18" cy="30" rx="19" ry="13"/><ellipse cx="18" cy="27" rx="8" ry="4" fill="#fff"/>',
+    Pyramid: '<path d="m18 6 19 39-20 10L0 44Z"/>',
+  };
+  $("#shape-palette").innerHTML =
+    SHAPES.map(
+      (s, i) =>
+        `<button class="shape-card" draggable="true" data-shape="${s}" title="Drag ${s.toLowerCase()} onto the workplane"><svg viewBox="-10 0 56 64" style="color:${colors[i % colors.length]}"><g fill="currentColor" stroke="rgba(0,0,0,.15)" stroke-width="1.5" stroke-linejoin="round">${icons[s]}</g></svg><span>${s}</span></button>`,
+    ).join("") +
+    '<p class="palette-tip">Click to add at the origin.<br>Shift-click shapes to select more.</p><label class="snap-control">Snap grid<select id="shape-snap"><option value="1">1 mm</option><option value="0.5">0.5 mm</option><option value="0.1">0.1 mm</option><option value="5">5 mm</option></select></label>';
+  try {
+    if (!canvas.ownerDocument.defaultView.WebGLRenderingContext)
+      throw new Error("Use vector previews when WebGL is unavailable");
+    const preview = new THREE.WebGLRenderer({ alpha: true, antialias: true });
+    preview.setSize(160, 150);
+    preview.setClearColor(0xffffff, 0);
+    const ps = new THREE.Scene(),
+      pc = new THREE.PerspectiveCamera(34, 160 / 150, 0.1, 1000);
+    pc.position.set(43, 37, 53);
+    pc.lookAt(0, 9, 0);
+    ps.add(new THREE.HemisphereLight(0xffffff, 0x64728c, 2));
+    const light = new THREE.DirectionalLight(0xffffff, 2.6);
+    light.position.set(-30, 60, 40);
+    ps.add(light);
+    for (const [i, shape] of SHAPES.entries()) {
+      const g = shapeGeometry({ type: "shape", shape }),
+        mesh = new THREE.Mesh(
+          g,
+          new THREE.MeshStandardMaterial({
+            color: colors[i % colors.length],
+            roughness: 0.55,
+          }),
+        );
+      ps.add(mesh);
+      preview.render(ps, pc);
+      const img = document.createElement("img");
+      img.src = preview.domElement.toDataURL();
+      img.alt = "";
+      const card = $(`[data-shape="${shape}"]`);
+      card.querySelector("svg").replaceWith(img);
+      ps.remove(mesh);
+      g.dispose();
+      mesh.material.dispose();
+    }
+    preview.dispose();
+  } catch {
+    /* Vector previews remain available when WebGL contexts are limited. */
+  }
+  $("#shape-snap").onchange = (e) => (snap = Number(e.target.value));
+  $("#shape-palette").addEventListener("dragstart", (e) => {
+    const b = e.target.closest("[data-shape]");
+    if (b) {
+      e.dataTransfer.setData("application/tiara-shape", b.dataset.shape);
+      e.dataTransfer.effectAllowed = "copy";
+    }
+  });
+  $("#shape-palette").onclick = (e) => {
+    const b = e.target.closest("[data-shape]");
+    if (b) addShape(b.dataset.shape);
+  };
+  canvas.addEventListener("dragover", (e) => {
+    e.preventDefault();
+    e.dataTransfer.dropEffect = "copy";
+  });
+  canvas.addEventListener("drop", (e) => {
+    e.preventDefault();
+    const shape = e.dataTransfer.getData("application/tiara-shape");
+    if (SHAPES.includes(shape)) addShape(shape, e);
+  });
+  const svgButton = document.createElement("button");
+  svgButton.id = "import-svg";
+  svgButton.textContent = "Import SVG";
+  $("#shape-toolbar").append(svgButton);
+  const svgInput = document.createElement("input");
+  svgInput.type = "file";
+  svgInput.accept = ".svg,image/svg+xml";
+  svgInput.hidden = true;
+  document.body.append(svgInput);
+  svgButton.onclick = () => svgInput.click();
+  svgInput.onchange = async () => {
+    const file = svgInput.files[0];
+    svgInput.value = "";
+    if (!file) return;
+    if (api.getMode() !== "idle")
+      return api.flash("Finish the current tool first.");
+    if (file.size > 2000000)
+      return api.flash("Choose an SVG smaller than 2 MB.");
+    try {
+      const source = await file.text();
+      svgGeometry(source, 40, 3).dispose();
+      dialog(
+        "Import SVG",
+        '<p>Import the filled paths as a 3D shape on the current workplane. SVG holes are preserved.</p><label>Width (mm)<input name="width" type="number" min="0.01" step="any" value="40" required></label><label>Thickness (mm)<input name="thickness" type="number" min="0.01" step="any" value="3" required></label>',
+        (data) => {
+          const g = svgGeometry(
+            source,
+            Number(data.get("width")),
+            Number(data.get("thickness")),
+          );
+          const id = api.newId(),
+            f = {
+              id,
+              type: "solid",
+              name: file.name.replace(/\.svg$/i, ""),
+              color: colors[3],
+              ...serializeGeometry(g),
+              matrix: frameMatrix(plane)
+                .multiply(new THREE.Matrix4().makeRotationX(Math.PI / 2))
+                .toArray(),
+            };
+          const doc = api.getDoc();
+          doc.features.push(f);
+          doc.timeline.push({ kind: "feature", id });
+          api.select([id]);
+          finish();
+          api.setView("home");
+        },
+      );
+    } catch (e) {
+      api.flash("Could not import SVG: " + e.message);
+    }
+  };
+  $("#advanced-toggle").onclick = () => {
+    $("#toolbar").hidden = !$("#toolbar").hidden;
+  };
+  function dialog(title, content, apply) {
+    const d = $("#tool-dialog");
+    d.innerHTML = `<form><button type="button" class="close-dialog" aria-label="Close">✕</button><h2>${title}</h2>${content}<p class="tool-error" role="alert"></p><div class="dialog-actions"><button type="button" class="cancel">Cancel</button><button type="submit" class="primary">Apply</button></div></form>`;
+    d.querySelector(".close-dialog").onclick = d.querySelector(
+      ".cancel",
+    ).onclick = () => d.close();
+    d.querySelector("form").onsubmit = (e) => {
+      e.preventDefault();
+      try {
+        apply(new FormData(e.target));
+        d.close();
+      } catch (err) {
+        d.querySelector(".tool-error").textContent = err.message;
+      }
+    };
+    d.showModal();
+  }
+  function align(axes, anchor = "center") {
+    const items = requireItems(2);
+    if (!items) return;
+    const ref = items[items.length - 1].m.geometry.boundingBox;
+    const value = (b) =>
+      anchor === "min"
+        ? b.min
+        : anchor === "max"
+          ? b.max
+          : b.getCenter(new THREE.Vector3());
+    for (const item of items.slice(0, -1)) {
+      const delta = new THREE.Vector3();
+      for (const ax of axes)
+        delta[ax] = value(ref)[ax] - value(item.m.geometry.boundingBox)[ax];
+      transform([item], new THREE.Matrix4().makeTranslation(...delta));
+    }
+    finish();
+  }
+  $("#align-xy").onclick = () => align(["x", "z"]);
+  $("#align-shapes").onclick = () => {
+    if (!requireItems(2)) return;
+    dialog(
+      "Align shapes",
+      '<p>The last selected shape stays in place.</p><label>Axis<select name="axis"><option value="x">X · left / right</option><option value="z">Y · front / back</option><option value="y">Z · height</option></select></label><label>Alignment<select name="anchor"><option value="center">Center</option><option value="min">Minimum</option><option value="max">Maximum</option></select></label>',
+      (data) => align([data.get("axis")], data.get("anchor")),
+    );
+  };
+  $("#stack-shapes").onclick = () => {
+    const items = requireItems(2);
+    if (!items) return;
+    if (items.length !== 2)
+      return api.flash(
+        "Select exactly two shapes: the shape to move, then its support.",
+      );
+    const [a, b] = items;
+    const delta = b.m.geometry.boundingBox
+      .getCenter(new THREE.Vector3())
+      .sub(a.m.geometry.boundingBox.getCenter(new THREE.Vector3()));
+    delta.y = b.m.geometry.boundingBox.max.y - a.m.geometry.boundingBox.min.y;
+    transform([a], new THREE.Matrix4().makeTranslation(...delta));
+    finish();
+  };
+  $("#slice-shape").onclick = () => {
+    const items = requireItems();
+    if (!items) return;
+    const bounds = boxOf(items);
+    dialog(
+      "Slice at height",
+      `<p>Keep the part below this height and give it a flat top. Height is measured from the base workplane.</p><label>Height (mm)<input name="height" type="number" step="any" value="${((bounds.max.y + bounds.min.y) / 2).toFixed(2)}" required></label>`,
+      (data) => {
+        const height = Number(data.get("height"));
+        if (
+          !Number.isFinite(height) ||
+          items.some(
+            (x) =>
+              height <= x.m.geometry.boundingBox.min.y ||
+              height >= x.m.geometry.boundingBox.max.y,
+          )
+        )
+          throw new Error("Choose a height inside every selected shape.");
+        const results = items.map(({ f, m }) => {
+          const b = m.geometry.boundingBox,
+            s = b.getSize(new THREE.Vector3());
+          const tool = new THREE.BoxGeometry(
+            s.x + 2,
+            height - b.min.y + 1,
+            s.z + 2,
+          ).toNonIndexed();
+          tool.translate(
+            (b.min.x + b.max.x) / 2,
+            (height + b.min.y - 1) / 2,
+            (b.min.z + b.max.z) / 2,
+          );
+          return { f, g: boolean(m.geometry, tool, INTERSECTION) };
+        });
+        for (const { f, g } of results) {
+          Object.assign(f, { type: "solid", ...serializeGeometry(g) });
+          delete f.matrix;
+          delete f.children;
+        }
+        finish();
+      },
+    );
+  };
+  function groupShapes(mode = "union") {
+    const items = requireItems(2);
+    if (!items) return;
+    try {
+      const solids = items.filter((x) => !x.f.hole),
+        holes = items.filter((x) => x.f.hole);
+      if (!solids.length)
+        return api.flash("Include at least one solid shape in the group.");
+      let g = solids[0].m.geometry.clone();
+      if (mode === "bundle") {
+        const all = items.map((x) => x.m.geometry);
+        g = new THREE.BufferGeometry();
+        for (const name of ["position", "normal"])
+          g.setAttribute(
+            name,
+            new THREE.Float32BufferAttribute(
+              all.flatMap((x) => Array.from(x.attributes[name].array)),
+              3,
+            ),
+          );
+      } else {
+        for (const x of solids.slice(1))
+          g = boolean(
+            g,
+            x.m.geometry,
+            mode === "intersect" ? INTERSECTION : ADDITION,
+          );
+        for (const x of holes) g = boolean(g, x.m.geometry, SUBTRACTION);
+      }
+      if (!g.attributes.position.count)
+        return api.flash("The shapes have no remaining volume.");
+      const id = api.newId(),
+        f = {
+          id,
+          type: "solid",
+          name:
+            mode === "bundle"
+              ? "Bundle"
+              : mode === "intersect"
+                ? "Intersection"
+                : "Group",
+          color: solids[0].f.color || colors[0],
+          children: items.map((x) => structuredClone(x.f)),
+          ...serializeGeometry(g),
+        };
+      const doc = api.getDoc(),
+        ids = items.map((x) => x.f.id);
+      doc.features = doc.features.filter((f) => !ids.includes(f.id));
+      doc.timeline = doc.timeline.filter(
+        (t) => t.kind !== "feature" || !ids.includes(t.id),
+      );
+      doc.features.push(f);
+      doc.timeline.push({ kind: "feature", id });
+      api.select([id]);
+      finish();
+    } catch (e) {
+      api.flash(`Could not group: ${e.message}`);
+    }
+  }
+  $("#group-shapes").onclick = () => groupShapes();
+  $("#ungroup-shapes").onclick = () => {
+    const items = requireItems();
+    if (!items) return;
+    const groups = items.filter((x) => x.f.children);
+    if (!groups.length) return api.flash("Select a group to ungroup.");
+    const doc = api.getDoc(),
+      ids = [];
+    for (const { f } of groups) {
+      doc.features = doc.features.filter((x) => x.id !== f.id);
+      doc.timeline = doc.timeline.filter(
+        (t) => t.kind !== "feature" || t.id !== f.id,
+      );
+      for (const child of structuredClone(f.children)) {
+        if (f.matrix)
+          child.matrix = new THREE.Matrix4()
+            .multiplyMatrices(
+              new THREE.Matrix4().fromArray(f.matrix),
+              new THREE.Matrix4().fromArray(
+                child.matrix || new THREE.Matrix4().toArray(),
+              ),
+            )
+            .toArray();
+        doc.features.push(child);
+        doc.timeline.push({ kind: "feature", id: child.id });
+        ids.push(child.id);
+      }
+    }
+    api.select(ids);
+    finish();
+  };
+  $("#duplicate-shapes").onclick = () => {
+    const items = requireItems();
+    if (!items) return;
+    const doc = api.getDoc(),
+      ids = [];
+    function renew(f) {
+      f.id = api.newId();
+      if (f.children) f.children.forEach(renew);
+      return f;
+    }
+    for (const x of items) {
+      const f = renew(structuredClone(x.f));
+      f.name += " copy";
+      f.matrix = new THREE.Matrix4()
+        .multiplyMatrices(
+          new THREE.Matrix4().makeTranslation(10, 0, 10),
+          new THREE.Matrix4().fromArray(
+            f.matrix || new THREE.Matrix4().toArray(),
+          ),
+        )
+        .toArray();
+      doc.features.push(f);
+      doc.timeline.push({ kind: "feature", id: f.id });
+      ids.push(f.id);
+    }
+    api.select(ids);
+    finish();
+  };
+  function remove() {
+    if (selected().some((x) => x.f.locked))
+      return api.flash("Unlock the selection first.");
+    const ids = api.ids();
+    const d = api.getDoc();
+    d.features = d.features.filter((f) => !ids.includes(f.id));
+    d.timeline = d.timeline.filter(
+      (t) => t.kind !== "feature" || !ids.includes(t.id),
+    );
+    api.select([]);
+    finish();
+  }
+  $("#delete-shapes").onclick = remove;
+  function syncPlane(next) {
+    plane = next;
+    pickingPlane = false;
+    $("#workplane-tool").classList.remove("active");
+    const mat = frameMatrix(plane).multiply(
+      new THREE.Matrix4().makeRotationX(Math.PI / 2),
+    );
+    planeGrid.matrixAutoUpdate = false;
+    planeGrid.matrix.copy(mat);
+    planeGrid.visible =
+      plane.o.some((v) => Math.abs(v) > 1e-5) ||
+      Math.abs(plane.n[1] - 1) > 1e-5;
+    board.matrixAutoUpdate = false;
+    board.matrix.copy(frameMatrix(plane));
+    $("#plane-label").textContent = planeGrid.visible
+      ? "Custom workplane · click Reset plane to return"
+      : "Workplane · 0 mm";
+  }
+  function setPlane(next) {
+    syncPlane(next);
+    api.getDoc().workplane = plane;
+    api.commit();
+  }
+  $("#workplane-tool").onclick = () => {
+    pickingPlane = !pickingPlane;
+    $("#workplane-tool").classList.toggle("active", pickingPlane);
+    api.flash(
+      "Click a flat face to set the workplane. New shapes will sit on that face.",
+    );
+  };
+  $("#reset-workplane").onclick = () => setPlane(frameFromNormal([0, 1, 0]));
+  canvas.addEventListener(
+    "pointerdown",
+    (e) => {
+      if (api.getMode() !== "idle" || e.button !== 0) return;
+      if (e.ctrlKey || e.metaKey) return;
+      if (pivotTool?.pointerDown(e)) {
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (shortcuts?.pointerDown(e)) {
+        e.stopImmediatePropagation();
+        return;
+      }
+      if (pickingPlane) {
+        e.stopImmediatePropagation();
+        api.setRay(e);
+        const hit = api.raycaster.intersectObjects(
+          [...api.getMeshes().values()].filter((m) => m.visible),
+          false,
+        )[0];
+        if (hit) {
+          const g = hit.object.geometry,
+            flags = g.userData.planar;
+          if (flags && !flags[hit.faceIndex])
+            return api.flash("Choose a flat face.");
+          setPlane(
+            frameFromNormal(
+              hit.face.normal
+                .clone()
+                .multiplyScalar(e.shiftKey ? -1 : 1)
+                .toArray(),
+              hit.point.toArray(),
+            ),
+          );
+        } else setPlane(frameFromNormal([0, 1, 0]));
+        return;
+      }
+      api.setRay(e);
+      const hit = api.raycaster.intersectObjects(
+        [...api.getMeshes().values()].filter((m) => m.visible),
+        false,
+      )[0];
+      if (hit && !e.shiftKey) {
+        e.stopImmediatePropagation();
+        const id = hit.object.userData.featureId;
+        if (!api.ids().includes(id)) api.select([id]);
+        startGesture(e, "move");
+      }
+    },
+    true,
+  );
+  function startGesture(e, kind) {
+    if (e.altKey && (kind === "move" || kind.startsWith("rotate")))
+      shortcuts.copySelection(true);
+    const items = requireItems();
+    if (!items) return;
+    editable(items);
+    e.preventDefault();
+    const box = boxOf(items),
+      center = box.getCenter(new THREE.Vector3());
+    if (kind.startsWith("rotate") && api.getDoc().pivot)
+      center.fromArray(api.getDoc().pivot);
+    const horizontal = new THREE.Plane(new THREE.Vector3(0, 1, 0), -box.min.y);
+    api.setRay(e);
+    const start = api.raycaster.ray.intersectPlane(
+      horizontal,
+      new THREE.Vector3(),
+    );
+    gesture = {
+      kind,
+      items,
+      center,
+      box,
+      start,
+      x: e.clientX,
+      y: e.clientY,
+      matrices: items.map((x) =>
+        x.f.matrix ? x.f.matrix.slice() : new THREE.Matrix4().toArray(),
+      ),
+      moved: false,
+      horizontal,
+    };
+    controls.enabled = false;
+    canvas.setPointerCapture(e.pointerId);
+  }
+  canvas.addEventListener(
+    "pointermove",
+    (e) => {
+      if (!gesture) return;
+      e.stopImmediatePropagation();
+      const g = gesture,
+        dx = e.clientX - g.x,
+        dy = e.clientY - g.y;
+      if (Math.hypot(dx, dy) < 3 && !g.moved) return;
+      g.moved = true;
+      let mat = new THREE.Matrix4();
+      if (g.kind === "move") {
+        api.setRay(e);
+        const point = api.raycaster.ray.intersectPlane(
+          g.horizontal,
+          new THREE.Vector3(),
+        );
+        if (!point || !g.start) return;
+        const delta = point.sub(g.start);
+        if (e.shiftKey) {
+          if (Math.abs(delta.x) > Math.abs(delta.z)) delta.z = 0;
+          else delta.x = 0;
+        }
+        mat.makeTranslation(
+          Math.round(delta.x / snap) * snap,
+          0,
+          Math.round(delta.z / snap) * snap,
+        );
+      } else if (g.kind === "lift")
+        mat.makeTranslation(0, Math.round((-dy * 0.2) / snap) * snap, 0);
+      else {
+        let change;
+        if (g.kind.startsWith("rotate")) {
+          const step = e.shiftKey ? 45 : 1,
+            angle = (Math.round(dx / 3 / step) * step * Math.PI) / 180;
+          change =
+            g.kind === "rotate-x"
+              ? new THREE.Matrix4().makeRotationX(angle)
+              : g.kind === "rotate-z"
+                ? new THREE.Matrix4().makeRotationZ(angle)
+                : new THREE.Matrix4().makeRotationY(angle);
+        } else {
+          const k = Math.max(0.02, 1 + (dx - dy) / 120);
+          change = e.shiftKey
+            ? new THREE.Matrix4().makeScale(k, k, k)
+            : new THREE.Matrix4().makeScale(
+                g.kind === "scale-height" ? 1 : k,
+                g.kind === "scale-base" ? 1 : k,
+                g.kind === "scale-height" ? 1 : k,
+              );
+        }
+        const pivot = g.center.clone();
+        if (g.kind.startsWith("scale") && !e.altKey) {
+          pivot.y = g.box.min.y;
+          if (g.kind !== "scale-height") {
+            pivot.x = g.box.min.x;
+            pivot.z = g.box.min.z;
+          }
+        }
+        mat
+          .makeTranslation(...pivot)
+          .multiply(change)
+          .multiply(
+            new THREE.Matrix4().makeTranslation(...pivot.clone().negate()),
+          );
+      }
+      g.items.forEach(
+        (x, i) =>
+          (x.f.matrix = new THREE.Matrix4()
+            .multiplyMatrices(mat, new THREE.Matrix4().fromArray(g.matrices[i]))
+            .toArray()),
+      );
+      api.rebuild();
+    },
+    true,
+  );
+  canvas.addEventListener(
+    "pointerup",
+    (e) => {
+      if (!gesture) return;
+      e.stopImmediatePropagation();
+      const moved = gesture.moved;
+      gesture = null;
+      controls.enabled = true;
+      if (canvas.hasPointerCapture(e.pointerId))
+        canvas.releasePointerCapture(e.pointerId);
+      if (moved) finish();
+    },
+    true,
+  );
+  canvas.addEventListener(
+    "pointercancel",
+    () => {
+      if (!gesture) return;
+      gesture.items.forEach((x, i) => (x.f.matrix = gesture.matrices[i]));
+      gesture = null;
+      controls.enabled = true;
+      api.rebuild();
+    },
+    true,
+  );
+  const handles = $("#shape-handles");
+  const handleDefs = [
+    ["scale-base", "Resize footprint", "↔"],
+    ["scale", "Scale shape", "↗"],
+    ["scale-height", "Resize height", "↕"],
+    ["lift", "Lift shape", "▲"],
+    ["rotate", "Rotate on workplane", "⤾"],
+    ["rotate-x", "Rotate around X", "⤾"],
+    ["rotate-z", "Rotate around Y", "⤾"],
+  ];
+  handles.innerHTML = handleDefs
+    .map(
+      ([kind, title, label]) =>
+        `<button class="shape-handle ${kind}" data-handle="${kind}" title="${title}. Drag to adjust." aria-label="${title}">${label}</button>`,
+    )
+    .join("");
+  handles.addEventListener("pointerdown", (e) => {
+    const b = e.target.closest("[data-handle]");
+    if (b) {
+      e.stopPropagation();
+      startGesture(e, b.dataset.handle);
+    }
+  });
+  function update() {
+    const items = selected(),
+      panel = $("#shape-inspector");
+    panel.hidden = !items.length;
+    outline.visible = !!items.length;
+    handles.hidden = !items.length;
+    for (const [id, enabled] of [
+      ["group-shapes", items.length > 1],
+      ["ungroup-shapes", items.some((x) => x.f.children)],
+      ["align-shapes", items.length > 1],
+      ["align-xy", items.length > 1],
+      ["stack-shapes", items.length === 2],
+      ["slice-shape", items.length > 0],
+      ["duplicate-shapes", items.length > 0],
+      ["delete-shapes", items.length > 0],
+    ])
+      $("#" + id).disabled = !enabled;
+    if (!items.length) return;
+    const box = boxOf(items);
+    outline.box.copy(box);
+    if (gesture) return;
+    const size = box.getSize(new THREE.Vector3());
+    panel.innerHTML = `<h3>${items.length === 1 ? (items[0].f.children ? "Group" : items[0].f.shape || "Shape") : `${items.length} shapes`}</h3><label>Color<input id="shape-color" type="color" value="${items[0].f.color || colors[0]}"></label><div class="dimension-fields">${[
+      ["x", "Width"],
+      ["z", "Depth"],
+      ["y", "Height"],
+    ]
+      .map(
+        ([axis, label]) =>
+          `<label>${label}<input data-size="${axis}" type="number" min="0.01" step="any" value="${size[axis].toFixed(2)}" aria-label="${label} in mm"></label>`,
+      )
+      .join(
+        "",
+      )}</div><div class="shape-properties"><button id="make-solid">Solid</button><button id="make-hole">Hole</button><button id="shape-lock">${items.some((x) => x.f.locked) ? "Unlock" : "Lock"}</button></div><small>Dimensions in mm · drag handles to resize</small>`;
+    $("#make-solid").onclick = () => shortcuts.property("solid");
+    $("#make-hole").onclick = () => shortcuts.property("hole");
+    $("#shape-lock").onclick = () => shortcuts.property("lock");
+    panel
+      .querySelectorAll("[data-size]")
+      .forEach((input) => (input.disabled = items.some((x) => x.f.locked)));
+    $("#shape-color").oninput = (e) => {
+      items.forEach((x) => (x.f.color = e.target.value));
+      api.rebuild();
+    };
+    $("#shape-color").onchange = finish;
+    panel.querySelectorAll("[data-size]").forEach(
+      (input) =>
+        (input.onchange = () => {
+          const value = Number(input.value),
+            axis = input.dataset.size;
+          if (!(value > 0) || !Number.isFinite(value)) {
+            update();
+            return;
+          }
+          editable(items);
+          const scale = new THREE.Vector3(1, 1, 1);
+          scale[axis] = value / size[axis];
+          const center = box.getCenter(new THREE.Vector3());
+          center.y = box.min.y;
+          transform(
+            items,
+            new THREE.Matrix4()
+              .makeTranslation(...center)
+              .multiply(new THREE.Matrix4().makeScale(...scale))
+              .multiply(
+                new THREE.Matrix4().makeTranslation(...center.clone().negate()),
+              ),
+          );
+          finish();
+        }),
+    );
+  }
+  function positionHandles() {
+    const items = selected();
+    if (
+      items.length &&
+      !items.some((x) => x.f.locked) &&
+      api.getMode() === "idle"
+    ) {
+      const b = boxOf(items),
+        c = b.getCenter(new THREE.Vector3()),
+        r = canvas.getBoundingClientRect();
+      const positions = [
+        [b.min.x, b.min.y, b.min.z],
+        [b.max.x, b.min.y, b.max.z],
+        [c.x, b.max.y, c.z],
+        [c.x, b.max.y, c.z],
+        [c.x, b.min.y, b.min.z],
+        [b.max.x, c.y, c.z],
+        [c.x, c.y, b.max.z],
+      ];
+      const pivot = api.getDoc().pivot;
+      if (pivot) {
+        const p = new THREE.Vector3(...pivot);
+        positions[4] = p
+          .clone()
+          .add(new THREE.Vector3(0, 0, -15))
+          .toArray();
+        positions[5] = p
+          .clone()
+          .add(new THREE.Vector3(15, 0, 0))
+          .toArray();
+        positions[6] = p
+          .clone()
+          .add(new THREE.Vector3(0, 15, 0))
+          .toArray();
+      }
+      handleDefs.forEach(([kind], i) => {
+        const p = new THREE.Vector3(...positions[i]).project(camera),
+          el = handles.querySelector(`[data-handle="${kind}"]`);
+        el.style.left = `${((p.x + 1) * r.width) / 2}px`;
+        el.style.top = `${((1 - p.y) * r.height) / 2 + (kind === "lift" ? -50 : kind === "rotate" ? 32 : 0)}px`;
+        el.hidden = p.z > 1;
+      });
+    } else handles.hidden = true;
+    requestAnimationFrame(positionHandles);
+  }
+  window.addEventListener("tiara-selection", update);
+  window.addEventListener("tiara-change", () => {
+    update();
+    const saved = api.getDoc().workplane || frameFromNormal([0, 1, 0]);
+    if (JSON.stringify(saved) !== JSON.stringify(plane)) syncPlane(saved);
+  });
+  syncPlane(api.getDoc().workplane || frameFromNormal([0, 1, 0]));
+  const shortcuts = mountShortcuts({
+    ...api,
+    selected,
+    boxOf,
+    transform,
+    editable,
+    finish,
+    remove,
+    groupShapes,
+    dialog,
+    setPlane,
+    cancelPlane: () => {
+      pickingPlane = false;
+      pivotTool.cancelPicking();
+    },
+    getPlane: () => plane,
+    getSnap: () => snap,
+  });
+  const pivotTool = mountPivot({
+    ...api,
+    requireItems,
+    transform,
+    finish,
+    dialog,
+    getPlane: () => plane,
+    cancelHelpers: () => shortcuts.cancel(),
+    cancelPlane: () => {
+      pickingPlane = false;
+      $("#workplane-tool").classList.remove("active");
+    },
+  });
+  decorateTools();
+  mountLibrary(api);
+  update();
+  positionHandles();
+  Object.assign(window.tiara, {
+    addShape,
+    selectShapes: (ids) => api.select(ids),
+    shapeBounds: () =>
+      [...api.getMeshes()].map(([id, m]) => ({
+        id,
+        min: m.geometry.boundingBox.min.toArray(),
+        max: m.geometry.boundingBox.max.toArray(),
+      })),
+  });
+}

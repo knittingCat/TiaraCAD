@@ -1,85 +1,96 @@
 # TiaraCAD
 
-A small Fusion-style CAD app that runs in your browser. It does sketching, extruding, revolving and cutting, and reads and writes STEP files.
+A friendly browser-based 3D design studio inspired by Tinkercad. Start with shapes, drag them onto a workplane, and build something. The cat logo is based on Tiara.
 
-## Install and run
+## Run
 
-```
-tlib install knittingCat/TiaraCAD
-tiaracad          # starts a local server (port 4200 and up) and opens the browser
-tiaracad-stop
+```sh
+node server.js
 ```
 
-From a checkout: `node server.js` (no npm dependencies; `NO_OPEN=1` skips opening the browser, `PORT=` sets the port).
+No runtime npm dependencies. The server starts on port 4200 or the next free port. `NO_OPEN=1` skips opening the browser; `PORT=4300` selects a starting port.
 
-## Quick start
+The existing `tlib install knittingCat/TiaraCAD`, `tiaracad`, and `tiaracad-stop` launchers continue to work.
 
-1. **Create Sketch** (`S`), then click an origin plane or a flat face.
-2. Draw a closed shape. It shades in when it forms a profile. Press `Enter` to finish the sketch.
-3. **Extrude** (`E`), click the shaded profile, type a distance, press `Enter`.
-4. Extrude a profile that sits on a body's face with a **negative** distance to cut a hole in it.
+## Shape editor
 
-## Features
+- **Shapes:** drag a box, cylinder, sphere, cone, roof, wedge, torus, or pyramid from the right palette. Click a palette shape to add it at the workplane origin.
+- **Select:** click a shape, Shift-click to add/remove shapes, or drag a rectangle in empty space. Selection order matters for placement tools.
+- **On-shape controls:** drag a shape to move it, footprint/height handles to resize, the lift handle to raise it, or any of three rotation handles. Exact dimensions and color are editable in the shape inspector. Shift snaps rotation to 45°, constrains moves to one axis, and makes scaling uniform. Alt scales about the center or drags a copy.
+- **Rotate around pivot:** select shapes, click Pivot rotate, and pick a point on a shape or workplane. Enter exact pivot coordinates, an axis, and an angle, or cancel the dialog and use the rotation handles around that pivot. Use shape center resets the handles. Pivot settings are saved, and rotations support undo/redo.
+- **Group:** combine solids and subtract any selected hole shapes. Ungroup restores the original shapes with the group's transforms. Union, bundle, and intersect grouping are available through keyboard shortcuts.
+- **Align:** choose an axis and minimum, center, or maximum alignment. The last selected shape stays in place. **Align XY** centers the earlier selected shapes on the last shape without changing their heights.
+- **Bottom to top:** select exactly two shapes. The first moves to the second's top face and centers over it.
+- **Slice at height:** enter an absolute height in millimetres above the base workplane. The material above that height is removed and the result has a closed, flat top.
+- **Workplane:** activate the tool and click a flat face. New shapes and SVGs sit on that face. Shift flips its up direction. Reset plane returns to the base plane. The workplane is saved with the design.
+- **SVG import:** choose an SVG, enter width and thickness in millimetres, and import its filled outlines as a solid on the current workplane. Compound-path holes are preserved. Convert SVG text and strokes to filled outlines before importing. Raster images and embedded scripts are not imported.
+- **Ruler and notes:** place a ruler to read the selection's coordinates, or add notes to the workplane. Both are saved with your design. Click a note to edit it; clear its text to remove it.
+- **Cruise:** select shapes, press C, click a source face, then a face on another shape. The selection rotates and translates to mate those faces.
 
-### Sketch
-- Tools: Line `L`, Rectangle `R`, Circle `C`, Select `V`, Construction `X` (toggles construction lines), Delete `Del`. `Enter` finishes the sketch, `Esc` backs out.
-- Sizes are free. `G` turns on Grid Snap. A green dot shows when the cursor is on a grid vertex or an existing point, and clicking there snaps to it.
-- Exact sizes: after the first click, type a number and press `Enter`: length (line), diameter (circle), or `width,height` (rectangle; `Tab` types the comma).
-- Closed loops become profiles, including crossing lines and shapes inside shapes (the inner one becomes a hole). Circles that cross lines are not split yet.
+The Fusion-style object browser and timeline are removed from the main interface. Sketch, extrusion, revolve, loft, text, fastener, and projection tools are available under **More tools**. Existing `.tiara` files and STEP imports remain supported. STEP and STL exports skip hidden shapes and hole cutters.
 
-### Extrude (`E`)
-Click one or more profiles, set a distance and a direction (one side or symmetric). A positive distance makes a new body. **A negative distance cuts**: it erases material from every body the shape passes through. The preview turns red and the operation reads "Cut".
+## Navigation and keyboard
 
-### Revolve
-Click a profile, pick the **X, Y or Z axis** and set the angle. The axis has to lie in the sketch's plane, so use a sketch on an origin plane that contains it (Front has X and Y, Top has X and Z, Right has Y and Z). The profile must stay on one side of the axis.
+Right-drag or Ctrl-drag with the left button to orbit; middle-drag or Shift-right-drag to pan. Scroll or use +/− to zoom. F fits the selection. The ViewCube and left-side view buttons remain available.
 
-### Fill Difference (`L`)
-A loft between two profiles. Click two profiles from two sketches (on different planes). **Fill** makes a new body between them; **Difference** cuts that shape out of existing bodies. Profiles with the same number of points are matched point to point (circle to circle, rectangle to rectangle); otherwise both are resampled, so a rectangle lofted to a circle comes out with rounded corners. Profiles with holes are not supported yet.
+Press **?** or click the keyboard icon for the full shortcut reference. Mappings follow [Autodesk's keyboard shortcut sheet](https://assets.ctfassets.net/jl5ii4oqrdmc/6TNFVIF89KMN9CPLLH97U0/a1d49efd55bdf27b695b3a480f4f3448/Tinkercad_keyboard_shortcuts_2_up.pdf). Ctrl accepts Command on macOS; Alt accepts Option. Browsers or the operating system can reserve some combinations. Shortcuts leave text fields alone and use sketch bindings while editing a sketch.
 
-### Hole (`O`) and Screw
-Click a flat face, pick an ISO metric size (M2 to M12), and adjust depth or position. **Hole** cuts a hole, optionally **threaded** (a real modelled helical thread) and optionally through all. **Screw** adds a hex-head screw, threaded or plain, standing on the face with the shank going into the part. Both can be edited by double-clicking them.
+| Action | Shortcut |
+|---|---|
+| Union / ungroup | Ctrl+G / Ctrl+Shift+G |
+| Bundle / intersect | Ctrl+B / Ctrl+I |
+| Hole / solid / transparent | H / S / T |
+| Lock / unlock | Ctrl+L |
+| Hide / show all | Ctrl+H / Ctrl+Shift+H |
+| Copy / cut / paste | Ctrl+C / Ctrl+X / Ctrl+V |
+| Duplicate and repeat the last transform | Ctrl+D |
+| Undo / redo | Ctrl+Z / Ctrl+Y or Ctrl+Shift+Z |
+| Select all / delete | Ctrl+A / Delete or Backspace |
+| Move / move faster | Arrows / Shift+Arrows |
+| Raise / lower | Ctrl+Up / Ctrl+Down |
+| Drop / align / mirror | D / L / M |
+| Place workplane / at selection / show shape plane | W / Shift+W / E |
+| Place ruler / note / cruise | R / N / C |
 
-### Text (`T`)
-Click a flat face or an origin plane, type the text, pick a **font** (nine bundled ones: Helvetiker, Optimer and Droid in sans, serif, bold and mono), set the letter height, and set the **distance** like in Extrude. A positive distance raises the text as a new body; a **negative distance engraves** it into the bodies below. The position is the centre of the text. System fonts aren't available, only the bundled ones.
+Copy/paste uses the editor's own clipboard within the current app tab.
 
-### Project (`P`)
-Copies a sketch onto a face as a **new sketch**. By default it goes on the top face of the object. Choose the source sketch in the list (or click it) and click another flat face to project there instead. The copy is independent of the original.
+## Design library and Firebase
 
-### Units
-The **Units** menu in the top bar switches between mm, cm, m and in. It changes what you see and type: sketch readouts, typed dimensions, the grid (steps of 0.1 in, 1 cm and so on), and every length in the dialogs. Designs are always stored in millimetres, so switching never changes a model. STEP exports are millimetres. Thread sizes stay metric (M6 is 6 mm). The choice is remembered in the browser.
+The homepage contains your design library, search, previews, duplicate/delete actions, and a create-design button. Designs autosave on the device. Log in or create an account with email/password to sync them to Firebase project **tiaracad**.
 
-### Hide (`H`)
-Hides or shows the selected body or sketch. The eye icons in the browser do the same.
+- Public client configuration: `public/firebase-config.json`.
+- Private records: `users/{uid}/designs/{designId}` in the default Firestore database.
+- Each design contains its name, update timestamp, thumbnail, and serialized document, including imported geometry.
+- Firestore rules allow only the signed-in owner to read or write their designs. Other collections remain denied by default.
+- Cloud saves are limited to 800 KB of serialized model data plus a thumbnail. Larger designs remain available locally and can be downloaded as `.tiara` files.
+- Firebase SDK modules load from Google's CDN. The editor and device library continue to work if the cloud connection fails.
 
-### ViewCube and selecting
-The cube in the top right mirrors the camera. **Drag it to orbit**, or click a face, edge or corner to look from there. Home frames everything. In the viewport, **dragging draws a selection box** (bodies, or curves when using the sketch Select tool; hold Shift to add). Hide (`H`) works on the whole selection.
+Email/password authentication and the included Firestore rules have been deployed. To redeploy configuration or publish hosting:
 
-### Files
-- **Save / Open** use `.tiara` files (the whole design, including imported bodies).
-- **Export STEP** downloads the visible bodies as a `.step` file (solid B-reps; flat faces are merged, curved surfaces stay faceted).
-- **Open** also reads `.step` / `.stp`. Each solid becomes an imported body you can sketch on, project onto, and cut. Imported bodies are meshes (the original curved surfaces are not kept) and cannot be edited as features. They are not kept by browser autosave; reopen the STEP file or save a `.tiara` file.
-- **Export STL** writes the visible bodies for printing.
-- The design also autosaves in the browser, with undo/redo (`Ctrl+Z` / `Ctrl+Shift+Z`).
-
-### Navigating
-Orbit with the ViewCube, middle or right-drag pans, scroll zooms. Double-click a sketch or feature in the browser or timeline to edit it.
-
-## Layout
-
-```
-server.js            static server, no dependencies
-public/index.html    UI
-public/js/geometry.js  profiles, extrude, revolve, projection, mesh repair
-public/js/fasteners.js threaded holes and screws
-public/js/step.js      STEP writer
-public/js/app.js       scene, modes, UI
-public/vendor/       three.js, three-bvh-csg (cuts), occt-import-js (STEP reader)
-info.xml, bin/       tlib packaging
+```sh
+npx firebase-tools deploy --only auth,firestore:rules --project tiaracad
+npx firebase-tools deploy --only hosting --project tiaracad
 ```
 
-## Known limits
+The Firebase API key in the browser configuration is a public project identifier; authorization is enforced by Firebase Authentication and the Firestore rules.
 
-- Cut (negative extrude, hole, Fill Difference set to Difference) is the only boolean: no Join or Intersect, and revolve always makes a new body.
-- Threaded holes and screws have many small facets, so they make files and STEP exports large.
-- No dimensions or constraints, no arcs, no trim.
-- STEP export of curved surfaces is faceted, not true cylinders or spheres.
+## Verification
+
+```sh
+npm install
+npm test
+```
+
+Tests exercise the exact vendored geometry engine: primitives, transforms, SVG holes and validation, grouping, stacking, alignment, slicing caps, on-shape resizing/rotation/lift, workplane placement, library persistence, full app initialization, undo/redo, STEP output, and keyboard actions. Full app tests use a simulated DOM and renderer; they do not validate GPU rendering.
+
+Live Firebase verification also confirmed email account creation, owner cloud save/read, and rejection of unauthenticated and cross-account reads. Temporary verification records and accounts were removed.
+
+## Source layout
+
+- `public/js/app.js`: original CAD engine, scene, sketch tools, file import/export, undo/redo.
+- `public/js/studio.js`: shape editor, geometry operations, workplanes, direct handles.
+- `public/js/pivot.js`: arbitrary pivot selection, numeric rotation, and rotation-handle integration.
+- `public/js/shortcuts.js`: keyboard commands, mirror, face mating, rulers, notes, shortcut help.
+- `public/js/svg-import.js`: SVG outline extrusion using the matching vendored Three.js SVG loader.
+- `public/js/library.js`: design library, device saves, authentication, Firestore synchronization.
+- `public/js/icons.js`, `public/logo.svg`, `public/studio.css`: tool icons, Tiara cat logo, UI.

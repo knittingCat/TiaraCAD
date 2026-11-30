@@ -4,15 +4,20 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>TiaraCAD</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href="/logo.svg" type="image/svg+xml">
 <link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="studio.css">
 <script type="importmap">
 { "imports": { "three": "/vendor/three.module.js", "orbit": "/vendor/OrbitControls.js", "three-mesh-bvh": "/vendor/three-mesh-bvh.js", "three-bvh-csg": "/vendor/three-bvh-csg.js" } }
 </script>
 </head>
 <body class="mode-solid">
 <header id="appbar">
-  <div class="logo">TiaraCAD</div>
+  <button class="logo" id="go-home" title="Design library"><img class="brandmark" src="/logo.svg" alt="TiaraCAD cat logo"> TiaraCAD</button>
+  <input id="design-name" aria-label="Design name" value="Untitled design" maxlength="100">
+  <span id="save-status">Saved on this device</span>
+  <button id="cloud-save" class="primary">Save to cloud</button>
+  <button id="account-button">Log in</button>
   <button id="btn-new" title="New design">New</button>
   <button id="btn-open" title="Open a .tiara or .step file">Open</button>
   <button id="btn-save" title="Save as .tiara file">Save</button>
@@ -28,7 +33,12 @@
   <input type="file" id="file-open" accept=".tiara,.json,.step,.stp" hidden>
 </header>
 
-<nav id="toolbar">
+<nav id="shape-toolbar" aria-label="Shape tools">
+<button id="group-shapes">Group</button><button id="ungroup-shapes">Ungroup</button>
+<button id="align-shapes">Align</button><button id="align-xy">Align XY</button><button id="stack-shapes" title="Place the first selected shape on the top of the second">Bottom to top</button>
+<button id="slice-shape">Slice at height</button><span class="sep"></span><button id="workplane-tool">Workplane</button><button id="reset-workplane">Reset plane</button>
+<button id="duplicate-shapes">Duplicate</button><button id="delete-shapes">Delete</button><button id="advanced-toggle">More tools</button>
+</nav><nav id="toolbar" hidden>
   <div class="tabs"><span class="tab on" id="tab-label">SOLID</span></div>
   <div class="tools solid-tools">
     <div class="group">
@@ -117,8 +127,7 @@
 
 <main id="main">
   <aside id="browser">
-    <div class="b-title">BROWSER</div>
-    <div id="tree"></div>
+    <div class="palette-heading"><h2>Basic shapes</h2><p>Drag onto the workplane</p></div><div id="shape-palette"></div><div id="tree" hidden></div>
   </aside>
   <section id="viewport">
     <canvas id="view"></canvas>
@@ -126,16 +135,22 @@
       <canvas id="viewcube" width="240" height="240" title="Click a face, edge or corner to look from there"></canvas>
       <button data-view="home" title="Home view">Home</button>
     </div>
-    <div id="dim" hidden></div>
+    <div id="shape-handles"></div><div id="shape-inspector" hidden></div><div class="plane-badge" id="plane-label">Workplane · 0 mm</div><div id="dim" hidden></div>
     <div id="marquee" hidden></div>
     <div id="dialog" hidden></div>
     <div id="hint"></div>
   </section>
 </main>
 
-<footer id="timeline"><span class="tl-label">TIMELINE</span><div id="tl-items"></div></footer>
+<footer id="timeline" hidden><span class="tl-label">TIMELINE</span><div id="tl-items"></div></footer>
 <div id="status"><span id="status-msg"></span><span id="status-pos"></span></div>
 
+<section id="home-page" aria-label="Design library">
+<div class="home-intro"><div><span class="eyebrow">A LITTLE IMAGINATION. ENDLESS POSSIBILITIES.</span><h1>What will you make?</h1><p>Start with a shape. Turn it into something yours.</p><button id="create-design" class="primary">Create a design</button><button id="resume-design">Continue editing</button></div><div class="hero-art" aria-hidden="true"><div class="art-grid"></div><div class="art-cylinder"></div><div class="art-cube"></div><div class="art-ball"></div><span class="art-caption">Big ideas start with simple shapes.</span></div></div>
+<div class="library-heading"><div><span class="eyebrow">YOUR CREATIVE SPACE</span><h2>Design library</h2></div><input id="design-search" placeholder="Search your designs" aria-label="Search designs"></div>
+<p id="library-status">Your designs, right where you left them.</p><div id="design-library"></div></section>
+<dialog id="account-dialog"><form id="login-form"><button type="button" class="close-dialog" aria-label="Close">✕</button><img class="brandmark" src="/logo.svg" alt="TiaraCAD cat logo"><h2>Your ideas, everywhere.</h2><p>Log in to save your designs to TiaraCAD.</p><label>Email<input id="login-email" type="email" autocomplete="email" required></label><label>Password<input id="login-password" type="password" autocomplete="current-password" minlength="6" required></label><p id="auth-error" role="alert"></p><button class="primary" type="submit">Log in</button><button id="signup" type="button">Create account</button><button id="google-login" type="button">Continue with Google</button></form></dialog>
+<dialog id="tool-dialog"></dialog>
 <script type="module" src="js/app.js"></script>
 </body>
 </html>
