@@ -60,7 +60,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 
 #viewport { position: relative; min-width: 0; background: linear-gradient(#f7f9fb, #cfd6de); }
 #view { position: absolute; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
-#viewctl { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; gap: 3px; }
+#viewctl { position: absolute; top: 10px; right: 10px; display: flex; flex-direction: column; align-items: center; gap: 3px; }
+#viewcube { width: 120px; height: 120px; cursor: pointer; }
 #viewctl button { background: rgba(255,255,255,.85); border: 1px solid var(--line); border-radius: 3px; padding: 3px 10px; }
 #viewctl button:hover { background: #fff; }
 #dim { position: absolute; pointer-events: none; background: rgba(30,36,46,.88); color: #fff; padding: 2px 7px; border-radius: 3px; font-size: 11px; white-space: nowrap; }
@@ -91,5 +92,6 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tl-chip i.sketch { background: #2f7de1; }
 .tl-chip i.extrude { background: #e08a1e; }
 .tl-chip i.revolve { background: #8a4fd0; }
+.tl-chip i.import { background: #3aa76d; }
 
 #status { display: flex; justify-content: space-between; padding: 3px 10px; background: #3b4350; color: #dfe4ea; font-size: 11px; }

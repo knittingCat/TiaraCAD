@@ -7,20 +7,21 @@
 <link rel="icon" href="data:,">
 <link rel="stylesheet" href="style.css">
 <script type="importmap">
-{ "imports": { "three": "/vendor/three.module.js", "orbit": "/vendor/OrbitControls.js" } }
+{ "imports": { "three": "/vendor/three.module.js", "orbit": "/vendor/OrbitControls.js", "three-mesh-bvh": "/vendor/three-mesh-bvh.js", "three-bvh-csg": "/vendor/three-bvh-csg.js" } }
 </script>
 </head>
 <body class="mode-solid">
 <header id="appbar">
   <div class="logo">TiaraCAD</div>
   <button id="btn-new" title="New design">New</button>
-  <button id="btn-open" title="Open a .tiara file">Open</button>
+  <button id="btn-open" title="Open a .tiara or .step file">Open</button>
   <button id="btn-save" title="Save as .tiara file">Save</button>
+  <button id="btn-step" title="Download visible bodies as a STEP file">Export STEP</button>
   <button id="btn-stl" title="Export visible bodies as STL">Export STL</button>
   <span class="sep"></span>
   <button id="btn-undo" title="Undo (Ctrl+Z)">Undo</button>
   <button id="btn-redo" title="Redo (Ctrl+Shift+Z)">Redo</button>
-  <input type="file" id="file-open" accept=".tiara,.json" hidden>
+  <input type="file" id="file-open" accept=".tiara,.json,.step,.stp" hidden>
 </header>
 
 <nav id="toolbar">
@@ -40,8 +41,21 @@
           <svg viewBox="0 0 32 32"><path d="M16 3v26" stroke="currentColor" stroke-width="1.6" stroke-dasharray="3 2"/><path d="M16 7c8 0 12 3 12 9s-4 9-12 9z" fill="#cfd8e3" stroke="currentColor" stroke-width="1.6"/><path d="M16 7c-3 0-5 3-5 9s2 9 5 9" fill="none" stroke="currentColor" stroke-width="1.6"/><path d="M26 6l3 5-5 0z" fill="currentColor"/></svg>
           <span>Revolve</span>
         </button>
+        <button class="tool" id="t-project" title="Project a sketch onto the top of the object (P)">
+          <svg viewBox="0 0 32 32"><rect x="6" y="18" width="20" height="9" fill="#cfd8e3" stroke="currentColor" stroke-width="1.6"/><circle cx="16" cy="7" r="4" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M16 12v5m-3-2l3 3 3-3" fill="none" stroke="currentColor" stroke-width="1.8"/></svg>
+          <span>Project</span>
+        </button>
       </div>
       <div class="label">CREATE</div>
+    </div>
+    <div class="group">
+      <div class="buttons">
+        <button class="tool" id="t-hide" title="Hide / show the selected body or sketch (H)">
+          <svg viewBox="0 0 32 32"><path d="M3 16c4-7 9-10 13-10s9 3 13 10c-4 7-9 10-13 10S7 23 3 16z" fill="none" stroke="currentColor" stroke-width="1.8"/><circle cx="16" cy="16" r="4" fill="currentColor"/><path d="M5 27L27 5" stroke="currentColor" stroke-width="2.2"/></svg>
+          <span>Hide</span>
+        </button>
+      </div>
+      <div class="label">DISPLAY</div>
     </div>
   </div>
   <div class="tools sketch-tools">
@@ -84,10 +98,8 @@
   <section id="viewport">
     <canvas id="view"></canvas>
     <div id="viewctl">
+      <canvas id="viewcube" width="240" height="240" title="Click a face, edge or corner to look from there"></canvas>
       <button data-view="home" title="Home view">Home</button>
-      <button data-view="front">Front</button>
-      <button data-view="top">Top</button>
-      <button data-view="right">Right</button>
     </div>
     <div id="dim" hidden></div>
     <div id="dialog" hidden></div>

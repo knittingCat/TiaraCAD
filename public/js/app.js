@@ -1,9 +1,12 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'orbit';
+import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import {
   frameFromNormal, frameMatrix, toWorld, toLocal, entityPolyline, distToEntity,
   computeProfiles, profileAt, extrudeGeometry, revolveGeometry, coplanarTriangles,
+  computePlanarFlags, projectEntities, weldTJunctions, featureEdges,
 } from './geometry.js';
+import { buildStep } from './step.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
@@ -109,6 +112,7 @@ function restore(i) {
     selEnts.clear();
     cancelDrawing();
   } else if (mode === 'op') cancelOp();
+  else if (mode === 'project') cancelProject();
   afterDocChange();
 }
 
@@ -157,11 +161,31 @@ function axisFor(sk, ax) {
   return { a: e.a, d: [e.b[0] - e.a[0], e.b[1] - e.a[1]] };
 }
 
+// Extruding a negative distance (and not symmetric) erases material from existing bodies.
+const isCut = (f) => f.type === 'extrude' && !f.symmetric && f.distance < 0;
+const CUT_OVERSHOOT = 0.001; // tool pokes out of the sketch plane so the cut is never coplanar
+
+// Side store for imported STEP meshes (too big for undo snapshots): dataId -> { pos, nor }
+const imports = new Map();
+
+function importGeometry(f) {
+  const d = imports.get(f.dataId);
+  if (!d) throw new Error('Imported data is missing; open the STEP file again');
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(d.pos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(d.nor, 3));
+  g.computeBoundingBox();
+  g.computeBoundingSphere();
+  return computePlanarFlags(g);
+}
+
 function featureGeometry(f) {
+  if (f.type === 'import') return importGeometry(f);
   const items = resolveProfiles(f);
   if (f.type === 'extrude') {
     const h = Math.abs(f.distance);
-    const z0 = f.symmetric ? -h / 2 : f.distance < 0 ? -h : 0;
+    if (isCut(f)) return extrudeGeometry(items, -h, h + CUT_OVERSHOOT);
+    const z0 = f.symmetric ? -h / 2 : 0;
     return extrudeGeometry(items, z0, h);
   }
   const sk = items[0].sk;
@@ -171,8 +195,37 @@ function featureGeometry(f) {
 
 function makeBodyMesh(geometry) {
   const mesh = new THREE.Mesh(geometry, bodyMat.clone());
-  mesh.add(new THREE.LineSegments(new THREE.EdgesGeometry(geometry, 30), edgeMat));
+  mesh.add(new THREE.LineSegments(featureEdges(geometry), edgeMat));
   return mesh;
+}
+
+const evaluator = new Evaluator();
+evaluator.attributes = ['position', 'normal'];
+evaluator.useGroups = false;
+
+function subtract(body, tool) {
+  const a = new Brush(body.clone());
+  const b = new Brush(tool.clone());
+  a.updateMatrixWorld();
+  b.updateMatrixWorld();
+  const result = evaluator.evaluate(a, b, SUBTRACTION).geometry;
+  const g = weldTJunctions(result.index ? result.toNonIndexed() : result);
+  g.computeBoundingBox();
+  g.computeBoundingSphere();
+  return computePlanarFlags(g);
+}
+
+// Cuts `tool` out of every body it touches. Returns false when it touched nothing.
+function applyCut(bodies, tool) {
+  tool.computeBoundingBox();
+  let touched = false;
+  for (const b of bodies) {
+    if (!b.geometry || !b.geometry.boundingBox.intersectsBox(tool.boundingBox)) continue;
+    touched = true;
+    const g = subtract(b.geometry, tool);
+    b.geometry = g.attributes.position.count ? g : null;
+  }
+  return touched;
 }
 
 function afterDocChange() {
@@ -181,16 +234,24 @@ function afterDocChange() {
   gBodies.clear();
   bodyMeshes.clear();
   featureErrors.clear();
+  const bodies = []; // { fid, geometry }; cuts edit earlier bodies in place
   for (const f of doc.features) {
     try {
-      const mesh = makeBodyMesh(featureGeometry(f));
-      mesh.userData.featureId = f.id;
-      mesh.visible = !f.hidden && !(op && op.editing === f.id);
-      gBodies.add(mesh);
-      bodyMeshes.set(f.id, mesh);
+      if (isCut(f)) {
+        if (!applyCut(bodies, featureGeometry(f))) featureErrors.set(f.id, 'Cut does not touch any body');
+      } else bodies.push({ fid: f.id, geometry: featureGeometry(f) });
     } catch (err) {
       featureErrors.set(f.id, err.message);
     }
+  }
+  for (const b of bodies) {
+    if (!b.geometry) continue;
+    const f = featureById(b.fid);
+    const mesh = makeBodyMesh(b.geometry);
+    mesh.userData.featureId = b.fid;
+    mesh.visible = !f.hidden && !(op && op.editing === b.fid);
+    gBodies.add(mesh);
+    bodyMeshes.set(b.fid, mesh);
   }
   rebuildSketches();
   refreshSelectionHighlight();
@@ -255,7 +316,7 @@ function rebuildSketches() {
   hoverEntry = null;
   for (const sk of doc.sketches) {
     const active = mode === 'sketch' && sk === S;
-    const visible = active || !sk.hidden || mode === 'op';
+    const visible = active || !sk.hidden || mode === 'op' || mode === 'project';
     if (!visible) continue;
     const g = new THREE.Group();
     const solid = [], dashed = [], sel = [], dots = [];
@@ -303,7 +364,18 @@ function refreshSelectionHighlight() {
 // ======================================================================
 let fly = null;
 function flyTo(pos, target, ms = 380) {
-  fly = { t0: performance.now(), ms, p0: camera.position.clone(), p1: pos, t0v: controls.target.clone(), t1: target };
+  const t0v = controls.target.clone();
+  const o0 = camera.position.clone().sub(t0v), o1 = pos.clone().sub(target);
+  // rotate the camera around the target (rather than cutting straight through it)
+  const q = new THREE.Quaternion().setFromUnitVectors(o0.clone().normalize(), o1.clone().normalize());
+  fly = { t0: performance.now(), ms, t0v, t1: target, o0, l0: o0.length(), l1: o1.length(), q };
+}
+
+function viewFromDir(dir) {
+  const d = new THREE.Vector3(...dir).normalize();
+  if (Math.abs(d.y) > 0.999) d.z += Math.sign(d.y) * 0.0001; // keep "up" well-defined looking along Y
+  const t = controls.target.clone();
+  flyTo(t.clone().add(d.normalize().multiplyScalar(viewDist())), t);
 }
 
 function viewDist() { return Math.min(Math.max(camera.position.distanceTo(controls.target), 60), 600); }
@@ -358,6 +430,7 @@ function setMode(m) {
   $('#tab-label').textContent = m === 'sketch' ? 'SKETCH' : 'SOLID';
   const sketchBtn = $('#t-sketch'), exBtn = $('#t-extrude'), revBtn = $('#t-revolve');
   sketchBtn.classList.toggle('active', m === 'pickPlane');
+  $('#t-project').classList.toggle('active', m === 'project');
   exBtn.classList.toggle('active', m === 'op' && op.type === 'extrude');
   revBtn.classList.toggle('active', m === 'op' && op.type === 'revolve');
   planeMeshes.forEach((p) => (p.visible = m === 'pickPlane'));
@@ -379,7 +452,8 @@ function setNavigation() {
 const HINTS = {
   idle: 'Left-drag to orbit, right-drag to pan, scroll to zoom.',
   pickPlane: 'Pick an origin plane or a flat face to sketch on. Esc cancels.',
-  op: 'Click profiles to select them. Enter confirms, Esc cancels.',
+  op: 'Click profiles to select them. A negative distance cuts. Enter confirms, Esc cancels.',
+  project: 'Pick the sketch (list, or click it) and click a flat face to project onto. Default is the top face. Enter confirms.',
   line: 'Line: click points, or click then type a length and press Enter. Enter or Esc ends the chain.',
   rect: 'Rectangle: click a corner, then the opposite one, or type width,height and press Enter.',
   circle: 'Circle: click the center, then a point, or type a diameter and press Enter.',
@@ -738,15 +812,145 @@ function pickPlaneHover(ev) {
     found.mesh.material.opacity = 0.45;
     hoverPlane = { frame: found.plane.frame };
   } else {
-    const { normal, triangles } = coplanarTriangles(found.hit.object.geometry, found.hit.faceIndex);
-    const pos = [];
-    const off = normal.clone().multiplyScalar(0.05);
-    for (const tri of triangles) for (const v of tri) pos.push(v.x + off.x, v.y + off.y, v.z + off.z);
-    const g = new THREE.BufferGeometry();
-    g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
-    gTemp.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x2f7de1, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })));
+    const { mesh, normal } = faceHighlight(found.hit.object.geometry, found.hit.faceIndex);
+    gTemp.add(mesh);
     hoverPlane = { frame: frameFromNormal(normal.toArray(), found.hit.point.toArray()) };
   }
+}
+
+// Translucent overlay on the whole flat face that contains triangle `tri`.
+function faceHighlight(geometry, tri) {
+  const { normal, triangles } = coplanarTriangles(geometry, tri);
+  const pos = [];
+  const off = normal.clone().multiplyScalar(0.05);
+  for (const t of triangles) for (const v of t) pos.push(v.x + off.x, v.y + off.y, v.z + off.z);
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3));
+  const mesh = new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x2f7de1, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false }));
+  return { mesh, normal };
+}
+
+// ======================================================================
+// Project: copy a sketch onto a face as a new sketch (default: the top of the object)
+// ======================================================================
+let proj = null; // { srcId, face: { frame, geometry, tri } | null }
+
+function topFace() {
+  let best = null;
+  for (const m of bodyMeshes.values()) {
+    if (!m.visible) continue;
+    const g = m.geometry, p = g.attributes.position.array, planar = g.userData.planar;
+    for (let t = 0; t < p.length / 9; t++) {
+      if (planar && !planar[t]) continue;
+      const i = t * 9;
+      const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2];
+      const vx = p[i + 6] - p[i], vy = p[i + 7] - p[i + 1], vz = p[i + 8] - p[i + 2];
+      const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+      const l = Math.hypot(nx, ny, nz);
+      if (l < 1e-12 || ny / l < 0.9999) continue;
+      if (!best || p[i + 1] > best.y + 1e-6) best = { y: p[i + 1], point: [p[i], p[i + 1], p[i + 2]], geometry: g, tri: t };
+    }
+  }
+  return best && { frame: frameFromNormal([0, 1, 0], best.point), geometry: best.geometry, tri: best.tri };
+}
+
+function openProject() {
+  if (mode !== 'idle') return;
+  if (!doc.sketches.length) { flash('Create a sketch first, then project it onto a body.'); return; }
+  const src = selected && selected.kind === 'sketch' ? selected.id : doc.sketches[doc.sketches.length - 1].id;
+  proj = { srcId: src, face: topFace() };
+  setMode('project');
+  rebuildSketches();
+  renderProjectDialog();
+  updateProjectPreview();
+}
+
+function cancelProject() {
+  proj = null;
+  gTemp.clear();
+  $('#dialog').hidden = true;
+  setMode('idle');
+  afterDocChange();
+}
+
+function renderProjectDialog() {
+  const d = $('#dialog');
+  d.hidden = false;
+  d.innerHTML = `
+    <h3>PROJECT</h3>
+    <div class="rows">
+      <label>Sketch</label><select id="p-sk">${doc.sketches.map((s) => `<option value="${s.id}"${s.id === proj.srcId ? ' selected' : ''}>${esc(s.name)}</option>`).join('')}</select>
+      <label>Onto</label><span class="val" id="p-face"></span>
+      <div class="err" id="p-err"></div>
+    </div>
+    <div class="actions"><button id="p-cancel">Cancel</button><button id="p-ok" class="ok">OK</button></div>`;
+  $('#p-sk').addEventListener('change', (e) => { proj.srcId = Number(e.target.value); updateProjectPreview(); });
+  $('#p-cancel').onclick = cancelProject;
+  $('#p-ok').onclick = applyProject;
+}
+
+function updateProjectPreview() {
+  gTemp.clear();
+  const src = sketchById(proj.srcId);
+  let err = '';
+  if (!proj.face) err = 'There is no flat face to project onto';
+  else if (!src || !src.entities.length) err = 'That sketch is empty';
+  if (proj.face) {
+    const { mesh } = faceHighlight(proj.face.geometry, proj.face.tri);
+    gTemp.add(mesh);
+  }
+  if (!err) {
+    const flat = projectEntities(src.entities, src.frame, proj.face.frame).flatMap((e) => segsFor(e, proj.face.frame));
+    if (flat.length) gTemp.add(lineObject(flat, lineMat(0xff7a00, { depthTest: false })));
+  }
+  $('#p-face').textContent = proj.face ? (proj.face.picked ? 'Picked face' : 'Top face') : 'none';
+  $('#p-err').textContent = err;
+  $('#p-ok').disabled = !!err;
+}
+
+function projectClick(ev) {
+  setRay(ev);
+  const pHit = raycaster.intersectObjects(profileEntries.map((e) => e.mesh), false)[0];
+  const bHit = raycaster.intersectObjects([...bodyMeshes.values()].filter((m) => m.visible), false)[0];
+  if (bHit && (!pHit || bHit.distance < pHit.distance - 1e-3)) {
+    const planar = bHit.object.geometry.userData.planar;
+    if (planar && !planar[bHit.faceIndex]) { flash('That face is curved. Pick a flat face.'); return; }
+    const { normal } = faceHighlight(bHit.object.geometry, bHit.faceIndex);
+    proj.face = { frame: frameFromNormal(normal.toArray(), bHit.point.toArray()), geometry: bHit.object.geometry, tri: bHit.faceIndex, picked: true };
+  } else if (pHit) {
+    proj.srcId = profileEntries.find((e) => e.mesh === pHit.object).sk.id;
+    $('#p-sk').value = String(proj.srcId);
+  } else return;
+  updateProjectPreview();
+}
+
+function applyProject() {
+  const src = sketchById(proj.srcId);
+  if (!src || !proj.face) return;
+  const entities = projectEntities(src.entities, src.frame, proj.face.frame).map((e) => ({ ...e, id: newId() }));
+  if (!entities.length) return;
+  doc.counters.sketch++;
+  const sk = { id: newId(), name: 'Sketch' + doc.counters.sketch, frame: proj.face.frame, entities, hidden: false };
+  doc.sketches.push(sk);
+  doc.timeline.push({ kind: 'sketch', id: sk.id });
+  selected = { kind: 'sketch', id: sk.id };
+  proj = null;
+  gTemp.clear();
+  $('#dialog').hidden = true;
+  setMode('idle');
+  commit();
+}
+
+function flash(msg) { $('#status-msg').textContent = msg; }
+
+function toggleHideSelected() {
+  if (!selected) { flash('Select a body or sketch first (click it, or pick it in the browser).'); return; }
+  const item = selected.kind === 'sketch' ? sketchById(selected.id) : featureById(selected.id);
+  if (!item) return;
+  if (selected.kind === 'feature' && isCut(item)) { flash('A cut has no body of its own to hide.'); return; }
+  item.hidden = !item.hidden;
+  flash(`${item.hidden ? 'Hid' : 'Showed'} ${item.name}`);
+  commit();
 }
 
 function hoverClear() {
@@ -759,6 +963,7 @@ function hoverClear() {
 // Extrude / Revolve operations
 // ======================================================================
 const previewMat = new THREE.MeshStandardMaterial({ color: 0x4aa3ff, transparent: true, opacity: 0.6, side: THREE.DoubleSide });
+const cutPreviewMat = new THREE.MeshStandardMaterial({ color: 0xe5484d, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
 
 function openOp(type, feature) {
   if (mode !== 'idle') return;
@@ -841,7 +1046,7 @@ function renderDialog() {
         <label>Axis</label><select id="d-axis"></select>
         <label>Angle</label><input id="d-angle" type="number" step="any" min="0" max="360" value="${op.angle}">
       `}
-      <label>Operation</label><span class="val">New Body</span>
+      <label>Operation</label><span class="val" id="d-opname">New Body</span>
       <div class="err" id="d-err"></div>
     </div>
     <div class="actions"><button id="d-cancel">Cancel</button><button id="d-ok" class="ok">OK</button></div>`;
@@ -870,6 +1075,10 @@ function refreshDialog() {
     const cur = op.axis.kind === 'line' ? 'l' + op.axis.id : op.axis.kind;
     $('#d-axis').innerHTML = choices.map((c) => `<option value="${c.value}"${c.value === cur ? ' selected' : ''}>${esc(c.label)}</option>`).join('');
   }
+  const cut = op.type === 'extrude' && !op.symmetric && op.distance < 0;
+  const name = $('#d-opname');
+  name.textContent = cut ? 'Cut' : 'New Body';
+  name.style.color = cut ? '#c62828' : '';
   $('#d-ok').disabled = !!op.error || !n;
   $('#d-err').textContent = op.error;
 }
@@ -881,8 +1090,14 @@ function updatePreview() {
   if (op.sel.length) {
     try {
       const f = { type: op.type, profiles: op.sel, distance: op.distance, symmetric: op.symmetric, angle: op.angle, axis: op.axis };
-      const mesh = new THREE.Mesh(featureGeometry(f), previewMat);
-      gTemp.add(mesh);
+      const geometry = featureGeometry(f);
+      const cut = isCut(f);
+      gTemp.add(new THREE.Mesh(geometry, cut ? cutPreviewMat : previewMat));
+      if (cut) {
+        const box = geometry.boundingBox;
+        const touches = [...bodyMeshes.values()].some((m) => m.visible && m.geometry.boundingBox.intersectsBox(box));
+        if (!touches) op.error = 'Nothing to cut: a negative distance erases material from existing bodies';
+      }
       if (op.type === 'revolve') {
         const sk = sketchById(op.sel[0].s);
         const ax = axisFor(sk, op.axis);
@@ -956,10 +1171,14 @@ function renderTree() {
   }
   row('head', '<span class="name">Bodies</span>');
   if (!doc.features.length) rows.push('<div class="t-empty">none</div>');
-  doc.features.forEach((f, i) => {
+  let bodyNo = 0;
+  doc.features.forEach((f) => {
     const sel = selected && selected.kind === 'feature' && selected.id === f.id;
     const err = featureErrors.get(f.id);
-    row(`child${sel ? ' sel' : ''}`, `<button class="eye${f.hidden ? ' off' : ''}" data-act="eye-f" title="Show/hide">&#9673;</button><span class="name${f.hidden ? ' off' : ''}${err ? ' err' : ''}" title="${esc(err || f.name)}">Body${i + 1} (${esc(f.name)})</span><button class="del" data-act="del-f" title="Delete">&#10005;</button>`, `data-kind="feature" data-id="${f.id}"`);
+    const cut = isCut(f);
+    const label = cut ? `${f.name} (cut)` : `Body${++bodyNo} (${f.name})`;
+    const eye = cut ? '<span class="eye"></span>' : `<button class="eye${f.hidden ? ' off' : ''}" data-act="eye-f" title="Show/hide">&#9673;</button>`;
+    row(`child${sel ? ' sel' : ''}`, `${eye}<span class="name${f.hidden ? ' off' : ''}${err ? ' err' : ''}" title="${esc(err || label)}">${esc(label)}</span><button class="del" data-act="del-f" title="Delete">&#10005;</button>`, `data-kind="feature" data-id="${f.id}"`);
   });
   $('#tree').innerHTML = rows.join('');
 }
@@ -987,7 +1206,7 @@ function editItem(kind, id) {
   if (kind === 'sketch') startSketch(sketchById(id));
   else {
     const f = featureById(id);
-    if (f) openOp(f.type, f);
+    if (f && f.type !== 'import') openOp(f.type, f);
   }
 }
 
@@ -1050,6 +1269,7 @@ canvas.addEventListener('pointerup', (ev) => {
       startSketch(null);
     }
   } else if (mode === 'op') opClick(ev);
+  else if (mode === 'project') projectClick(ev);
   else if (mode === 'idle') {
     setRay(ev);
     const hit = raycaster.intersectObjects([...bodyMeshes.values()].filter((m) => m.visible), false)[0];
@@ -1068,6 +1288,8 @@ canvas.addEventListener('pointerleave', () => { hideDim(); snapMarker.visible = 
 $('#t-sketch').onclick = () => (mode === 'pickPlane' ? (hoverClear(), setMode('idle')) : enterPickPlane());
 $('#t-extrude').onclick = () => openOp('extrude');
 $('#t-revolve').onclick = () => openOp('revolve');
+$('#t-project').onclick = () => (mode === 'project' ? cancelProject() : openProject());
+$('#t-hide').onclick = toggleHideSelected;
 document.querySelectorAll('.sketch-tools [data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
 $('#s-construction').onclick = toggleConstruction;
 $('#s-delete').onclick = deleteSelectedEntities;
@@ -1101,6 +1323,7 @@ window.addEventListener('keydown', (ev) => {
   }
   if (ev.key === 'Escape') {
     if (mode === 'op') cancelOp();
+    else if (mode === 'project') cancelProject();
     else if (mode === 'pickPlane') { hoverClear(); setMode('idle'); }
     else if (mode === 'sketch') {
       if (draw) cancelDrawing();
@@ -1111,6 +1334,7 @@ window.addEventListener('keydown', (ev) => {
   }
   if (ev.key === 'Enter') {
     if (mode === 'op') { applyOp(); ev.preventDefault(); }
+    else if (mode === 'project') { applyProject(); ev.preventDefault(); }
     else if (mode === 'sketch') { draw ? cancelDrawing() : finishSketch(); ev.preventDefault(); }
     return;
   }
@@ -1127,6 +1351,8 @@ window.addEventListener('keydown', (ev) => {
   } else if (mode === 'idle') {
     if (k === 's') enterPickPlane();
     else if (k === 'e') openOp('extrude');
+    else if (k === 'p') openProject();
+    else if (k === 'h') toggleHideSelected();
     else if (ev.key === 'Delete' || ev.key === 'Backspace') {
       if (selected && selected.kind === 'feature') deleteFeature(selected.id);
     }
@@ -1144,7 +1370,85 @@ function download(name, blob) {
   setTimeout(() => URL.revokeObjectURL(a.href), 1000);
 }
 
-function saveFile() { download('design.tiara', new Blob([JSON.stringify(doc, null, 1)], { type: 'application/json' })); }
+function saveFile() {
+  const data = {};
+  for (const f of doc.features) {
+    const d = f.type === 'import' && imports.get(f.dataId);
+    if (d) data[f.dataId] = { pos: Array.from(d.pos), nor: Array.from(d.nor) };
+  }
+  download('design.tiara', new Blob([JSON.stringify({ ...doc, imports: data })], { type: 'application/json' }));
+}
+
+function exportStep() {
+  const bodies = [];
+  for (const mesh of bodyMeshes.values()) {
+    if (mesh.visible) bodies.push({ name: 'Body' + (bodies.length + 1), positions: mesh.geometry.attributes.position.array, planar: mesh.geometry.userData.planar });
+  }
+  if (!bodies.length) { alert('Nothing to export yet.'); return; }
+  download('design.step', new Blob([buildStep(bodies)], { type: 'application/step' }));
+}
+
+let occtPromise = null;
+function loadOcct() {
+  if (!occtPromise) {
+    occtPromise = new Promise((resolve, reject) => {
+      const s = document.createElement('script');
+      s.src = '/vendor/occt-import-js.js';
+      s.onload = () => window.occtimportjs({ locateFile: (f) => '/vendor/' + f }).then(resolve, reject);
+      s.onerror = () => reject(new Error('could not load the STEP reader'));
+      document.head.appendChild(s);
+    });
+  }
+  return occtPromise;
+}
+
+// Adds every solid in a STEP file as an imported body (meshed; the original B-rep is not kept).
+async function importStep(file) {
+  flash('Reading STEP file...');
+  const occt = await loadOcct();
+  const result = occt.ReadStepFile(new Uint8Array(await file.arrayBuffer()), null);
+  if (!result.success || !result.meshes.length) throw new Error('no solids found in that file');
+  // one body per node of the STEP product tree (a solid arrives as several face-group meshes)
+  const nodes = [];
+  const walk = (n) => {
+    if (n.meshes && n.meshes.length) nodes.push(n);
+    (n.children || []).forEach(walk);
+  };
+  walk(result.root);
+  if (!nodes.length) nodes.push({ name: '', meshes: result.meshes.map((_, i) => i) });
+  for (const node of nodes) {
+    const parts = node.meshes.map((i) => result.meshes[i]);
+    const total = parts.reduce((n, m) => n + m.index.array.length, 0);
+    const pos = new Float32Array(total * 3), nor = new Float32Array(total * 3);
+    let o = 0;
+    for (const m of parts) {
+      const idx = m.index.array, P = m.attributes.position.array;
+      const N = m.attributes.normal ? m.attributes.normal.array : null;
+      // Z-up (CAD) -> Y-up (viewer): (x, y, z) -> (x, z, -y)
+      for (let i = 0; i < idx.length; i++, o++) {
+        const v = idx[i] * 3;
+        pos.set([P[v], P[v + 2], -P[v + 1]], o * 3);
+        if (N) nor.set([N[v], N[v + 2], -N[v + 1]], o * 3);
+      }
+      if (!N) {
+        for (let t = o - idx.length; t < o; t += 3) {
+          const a = new THREE.Vector3().fromArray(pos, t * 3), b = new THREE.Vector3().fromArray(pos, t * 3 + 3), c = new THREE.Vector3().fromArray(pos, t * 3 + 6);
+          const n = b.sub(a).cross(c.sub(a)).normalize();
+          for (let k = 0; k < 3; k++) n.toArray(nor, (t + k) * 3);
+        }
+      }
+    }
+    const dataId = newId();
+    imports.set(dataId, { pos, nor });
+    const f = { id: newId(), name: node.name || file.name.replace(/\.[^.]+$/, ''), type: 'import', dataId, profiles: [], hidden: false };
+    doc.features.push(f);
+    doc.timeline.push({ kind: 'feature', id: f.id });
+    selected = { kind: 'feature', id: f.id };
+  }
+  commit();
+  setView('home');
+  flash(`Imported ${nodes.length} ${nodes.length === 1 ? 'body' : 'bodies'} from ${file.name}`);
+}
 
 function exportSTL() {
   const tris = [];
@@ -1173,16 +1477,23 @@ function exportSTL() {
 
 $('#btn-save').onclick = saveFile;
 $('#btn-stl').onclick = exportSTL;
+$('#btn-step').onclick = exportStep;
 $('#btn-open').onclick = () => $('#file-open').click();
 $('#file-open').onchange = async (ev) => {
   const file = ev.target.files[0];
   ev.target.value = '';
   if (!file) return;
+  if (mode !== 'idle') { alert('Finish the current command first.'); return; }
+  if (/\.(step|stp)$/i.test(file.name)) {
+    try { await importStep(file); } catch (err) { alert('Could not import STEP file: ' + err.message); flash('Ready'); }
+    return;
+  }
   try {
     const parsed = JSON.parse(await file.text());
     if (!parsed.sketches || !parsed.features) throw new Error('not a TiaraCAD file');
-    if (mode === 'op') cancelOp();
-    if (mode === 'sketch') { cancelDrawing(); S = null; }
+    imports.clear();
+    for (const [id, d] of Object.entries(parsed.imports || {})) imports.set(Number(id), { pos: Float32Array.from(d.pos), nor: Float32Array.from(d.nor) });
+    delete parsed.imports;
     setMode('idle');
     loadDoc(JSON.stringify(parsed));
     commit();
@@ -1195,6 +1506,7 @@ $('#btn-new').onclick = () => {
   if (mode === 'sketch') { cancelDrawing(); S = null; }
   setMode('idle');
   doc = emptyDoc();
+  imports.clear();
   selected = null;
   commit();
 };
@@ -1215,14 +1527,81 @@ function animate() {
   if (fly) {
     const t = Math.min((performance.now() - fly.t0) / fly.ms, 1);
     const s = t * t * (3 - 2 * t);
-    camera.position.lerpVectors(fly.p0, fly.p1, s);
     controls.target.lerpVectors(fly.t0v, fly.t1, s);
+    const qs = new THREE.Quaternion().slerp(fly.q, s);
+    const off = fly.o0.clone().normalize().applyQuaternion(qs).multiplyScalar(fly.l0 + (fly.l1 - fly.l0) * s);
+    camera.position.copy(controls.target).add(off);
     if (t >= 1) fly = null;
   }
   controls.update();
   updateGrid();
   renderer.render(scene, camera);
+  renderViewCube();
 }
+
+// ======================================================================
+// ViewCube
+// ======================================================================
+const cubeCanvas = $('#viewcube');
+const cubeRenderer = new THREE.WebGLRenderer({ canvas: cubeCanvas, antialias: true, alpha: true });
+cubeRenderer.setPixelRatio(2);
+cubeRenderer.setSize(120, 120, false);
+const cubeScene = new THREE.Scene();
+const cubeCamera = new THREE.PerspectiveCamera(30, 1, 0.1, 50);
+cubeScene.add(new THREE.AmbientLight(0xffffff, 2.4));
+const cubeLight = new THREE.DirectionalLight(0xffffff, 1.2);
+cubeScene.add(cubeLight);
+
+function faceTexture(label) {
+  const c = document.createElement('canvas');
+  c.width = c.height = 128;
+  const g = c.getContext('2d');
+  g.fillStyle = '#f3f5f8';
+  g.fillRect(0, 0, 128, 128);
+  g.fillStyle = '#3a4350';
+  g.font = '600 24px -apple-system, Helvetica, Arial, sans-serif';
+  g.textAlign = 'center';
+  g.textBaseline = 'middle';
+  g.fillText(label, 64, 66);
+  const tex = new THREE.CanvasTexture(c);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
+}
+// BoxGeometry material order: +X, -X, +Y, -Y, +Z, -Z
+const cubeMats = ['RIGHT', 'LEFT', 'TOP', 'BOTTOM', 'FRONT', 'BACK'].map((l) => new THREE.MeshBasicMaterial({ map: faceTexture(l) }));
+const cube = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), cubeMats);
+cubeScene.add(cube);
+cubeScene.add(new THREE.LineSegments(new THREE.EdgesGeometry(cube.geometry), new THREE.LineBasicMaterial({ color: 0x6b7686 })));
+let cubeHover = -1;
+
+function renderViewCube() {
+  const dir = camera.position.clone().sub(controls.target).normalize();
+  cubeCamera.position.copy(dir).multiplyScalar(4.2);
+  cubeCamera.up.set(0, 1, 0);
+  cubeCamera.lookAt(0, 0, 0);
+  cubeLight.position.copy(cubeCamera.position);
+  cubeMats.forEach((m, i) => m.color.set(i === cubeHover ? 0x9cc7ff : 0xffffff));
+  cubeRenderer.render(cubeScene, cubeCamera);
+}
+
+const cubeRay = new THREE.Raycaster();
+function cubeHit(ev) {
+  const r = cubeCanvas.getBoundingClientRect();
+  cubeRay.setFromCamera(new THREE.Vector2(((ev.clientX - r.left) / r.width) * 2 - 1, -((ev.clientY - r.top) / r.height) * 2 + 1), cubeCamera);
+  return cubeRay.intersectObject(cube, false)[0] || null;
+}
+cubeCanvas.addEventListener('pointermove', (ev) => {
+  const h = cubeHit(ev);
+  cubeHover = h ? h.face.materialIndex : -1;
+});
+cubeCanvas.addEventListener('pointerleave', () => (cubeHover = -1));
+cubeCanvas.addEventListener('click', (ev) => {
+  const h = cubeHit(ev);
+  if (!h) return;
+  // near an edge or corner of the cube: look from that edge/corner instead of the face
+  const dir = h.point.toArray().map((v) => (Math.abs(v) > 0.34 ? Math.sign(v) : 0));
+  viewFromDir(dir);
+});
 
 // ======================================================================
 // Start
@@ -1244,4 +1623,24 @@ animate();
 $('#status-msg').textContent = 'Ready';
 
 // handy for debugging from the console
-window.tiara = { get doc() { return doc; } };
+window.tiara = {
+  get doc() { return doc; },
+  get mode() { return mode; },
+  stats: () => ({ bodies: bodyMeshes.size, tris: [...bodyMeshes.values()].map((m) => m.geometry.attributes.position.count / 3), errors: Object.fromEntries(featureErrors) }),
+  screen: (x, y, z) => {
+    const v = new THREE.Vector3(x, y, z).project(camera);
+    const r = canvas.getBoundingClientRect();
+    return [r.left + ((v.x + 1) / 2) * r.width, r.top + ((1 - v.y) / 2) * r.height];
+  },
+  step: () => buildStep([...bodyMeshes.values()].map((m, i) => ({ name: 'Body' + (i + 1), positions: m.geometry.attributes.position.array, planar: m.geometry.userData.planar }))),
+  cameraDir: () => camera.position.clone().sub(controls.target).normalize().toArray(),
+  hoverNormal: () => (hoverPlane ? hoverPlane.frame.n : null),
+  volumes: () => [...bodyMeshes.values()].map((m) => {
+    const p = m.geometry.attributes.position.array;
+    let v = 0;
+    for (let i = 0; i < p.length; i += 9) {
+      v += (p[i] * (p[i + 4] * p[i + 8] - p[i + 5] * p[i + 7]) - p[i + 1] * (p[i + 3] * p[i + 8] - p[i + 5] * p[i + 6]) + p[i + 2] * (p[i + 3] * p[i + 7] - p[i + 4] * p[i + 6])) / 6;
+    }
+    return +v.toFixed(2);
+  }),
+};

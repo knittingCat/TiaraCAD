@@ -410,20 +410,220 @@ export function revolveGeometry(items, axis, angleDeg) {
   return b.geometry();
 }
 
+// Per-triangle face normals (cached on the geometry). Degenerate triangles get a zero normal.
+function triNormals(geometry) {
+  if (geometry.userData.triN) return geometry.userData.triN;
+  const p = geometry.attributes.position.array;
+  const count = p.length / 9;
+  const out = new Float32Array(count * 3);
+  for (let t = 0; t < count; t++) {
+    const i = t * 9;
+    const ux = p[i + 3] - p[i], uy = p[i + 4] - p[i + 1], uz = p[i + 5] - p[i + 2];
+    const vx = p[i + 6] - p[i], vy = p[i + 7] - p[i + 1], vz = p[i + 8] - p[i + 2];
+    const nx = uy * vz - uz * vy, ny = uz * vx - ux * vz, nz = ux * vy - uy * vx;
+    const l = Math.hypot(nx, ny, nz);
+    if (l > 1e-12) { out[t * 3] = nx / l; out[t * 3 + 1] = ny / l; out[t * 3 + 2] = nz / l; }
+  }
+  geometry.userData.triN = out;
+  return out;
+}
+
+// Marks each triangle as planar when its three vertex normals all match the face normal
+// (flat shaded). Used for geometry that didn't come straight from extrude/revolve (CSG, imports).
+export function computePlanarFlags(geometry) {
+  const tn = triNormals(geometry);
+  const nor = geometry.attributes.normal.array;
+  const count = tn.length / 3;
+  const flags = new Uint8Array(count);
+  for (let t = 0; t < count; t++) {
+    let ok = tn[t * 3] !== 0 || tn[t * 3 + 1] !== 0 || tn[t * 3 + 2] !== 0;
+    for (let k = 0; ok && k < 3; k++) {
+      const j = t * 9 + k * 3;
+      const dot = nor[j] * tn[t * 3] + nor[j + 1] * tn[t * 3 + 1] + nor[j + 2] * tn[t * 3 + 2];
+      if (dot < 0.99999) ok = false;
+    }
+    flags[t] = ok ? 1 : 0;
+  }
+  geometry.userData.planar = flags;
+  return geometry;
+}
+
 // Triangles of the planar face containing triangle `tri` (same normal and plane offset).
 export function coplanarTriangles(geometry, tri) {
-  const pos = geometry.attributes.position;
+  const pos = geometry.attributes.position.array;
   const planar = geometry.userData.planar;
-  const get = (t, k) => new THREE.Vector3().fromBufferAttribute(pos, t * 3 + k);
-  const a = get(tri, 0), b = get(tri, 1), c = get(tri, 2);
-  const n = new THREE.Vector3().crossVectors(b.clone().sub(a), c.clone().sub(a)).normalize();
-  const d = n.dot(a);
+  const tn = triNormals(geometry);
+  const nx = tn[tri * 3], ny = tn[tri * 3 + 1], nz = tn[tri * 3 + 2];
+  const d = nx * pos[tri * 9] + ny * pos[tri * 9 + 1] + nz * pos[tri * 9 + 2];
   const out = [];
-  for (let t = 0; t < pos.count / 3; t++) {
+  for (let t = 0; t < tn.length / 3; t++) {
     if (planar && !planar[t]) continue;
-    const p = get(t, 0), q = get(t, 1), r = get(t, 2);
-    const m = new THREE.Vector3().crossVectors(q.clone().sub(p), r.clone().sub(p)).normalize();
-    if (m.dot(n) > 0.9999 && Math.abs(n.dot(p) - d) < 1e-4 && Math.abs(n.dot(q) - d) < 1e-4 && Math.abs(n.dot(r) - d) < 1e-4) out.push([p, q, r]);
+    if (tn[t * 3] * nx + tn[t * 3 + 1] * ny + tn[t * 3 + 2] * nz < 0.9999) continue;
+    const i = t * 9;
+    let ok = true;
+    for (let k = 0; k < 3 && ok; k++) ok = Math.abs(nx * pos[i + k * 3] + ny * pos[i + k * 3 + 1] + nz * pos[i + k * 3 + 2] - d) < 1e-4;
+    if (ok) out.push([0, 1, 2].map((k) => new THREE.Vector3(pos[i + k * 3], pos[i + k * 3 + 1], pos[i + k * 3 + 2])));
   }
-  return { normal: n, triangles: out };
+  return { normal: new THREE.Vector3(nx, ny, nz), triangles: out };
+}
+
+// Boolean results contain T-junctions: a vertex that sits in the middle of a neighbouring triangle's
+// edge. Those break edge matching (stray outline lines, invalid STEP shells). This splits every
+// triangle that has such vertices on its edges so all shared edges match exactly.
+export function weldTJunctions(geometry, maxTriangles = 40000) {
+  const pos = geometry.attributes.position.array, nor = geometry.attributes.normal.array;
+  const triCount = pos.length / 9;
+  if (triCount > maxTriangles) return geometry;
+  const Q = 1e4;
+  const vmap = new Map();
+  const verts = [];
+  const vid = (x, y, z) => {
+    const k = `${Math.round(x * Q)},${Math.round(y * Q)},${Math.round(z * Q)}`;
+    let i = vmap.get(k);
+    if (i === undefined) { i = verts.length; vmap.set(k, i); verts.push([x, y, z]); }
+    return i;
+  };
+  const tris = [];
+  for (let t = 0; t < triCount; t++) {
+    const i = t * 9;
+    // drop zero-area slivers left by the boolean step
+    const ux = pos[i + 3] - pos[i], uy = pos[i + 4] - pos[i + 1], uz = pos[i + 5] - pos[i + 2];
+    const vx = pos[i + 6] - pos[i], vy = pos[i + 7] - pos[i + 1], vz = pos[i + 8] - pos[i + 2];
+    if (Math.hypot(uy * vz - uz * vy, uz * vx - ux * vz, ux * vy - uy * vx) < 2e-6) continue;
+    tris.push({
+      ids: [vid(pos[i], pos[i + 1], pos[i + 2]), vid(pos[i + 3], pos[i + 4], pos[i + 5]), vid(pos[i + 6], pos[i + 7], pos[i + 8])],
+      n: [0, 1, 2].map((k) => [nor[i + k * 3], nor[i + k * 3 + 1], nor[i + k * 3 + 2]]),
+    });
+  }
+  // spatial grid of vertices
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const v of verts) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], v[k]); hi[k] = Math.max(hi[k], v[k]); }
+  const cell = Math.max(Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 40, 1e-3);
+  const cellOf = (x, k) => Math.floor((x - lo[k]) / cell);
+  const grid = new Map();
+  verts.forEach((v, i) => {
+    const key = `${cellOf(v[0], 0)},${cellOf(v[1], 1)},${cellOf(v[2], 2)}`;
+    if (!grid.has(key)) grid.set(key, []);
+    grid.get(key).push(i);
+  });
+  const ON_EDGE = 1e-4;
+  const pointsOnEdge = (a, b) => {
+    const A = verts[a], B = verts[b];
+    const d = [B[0] - A[0], B[1] - A[1], B[2] - A[2]];
+    const len2 = d[0] * d[0] + d[1] * d[1] + d[2] * d[2];
+    const found = [];
+    const c0 = [0, 1, 2].map((k) => cellOf(Math.min(A[k], B[k]) - ON_EDGE, k));
+    const c1 = [0, 1, 2].map((k) => cellOf(Math.max(A[k], B[k]) + ON_EDGE, k));
+    for (let x = c0[0]; x <= c1[0]; x++) for (let y = c0[1]; y <= c1[1]; y++) for (let z = c0[2]; z <= c1[2]; z++) {
+      for (const w of grid.get(`${x},${y},${z}`) || []) {
+        if (w === a || w === b) continue;
+        const P = verts[w];
+        const t = ((P[0] - A[0]) * d[0] + (P[1] - A[1]) * d[1] + (P[2] - A[2]) * d[2]) / len2;
+        if (t <= 1e-6 || t >= 1 - 1e-6) continue;
+        if (Math.hypot(A[0] + d[0] * t - P[0], A[1] + d[1] * t - P[1], A[2] + d[2] * t - P[2]) < ON_EDGE) found.push({ w, t });
+      }
+    }
+    return found.sort((p, q) => p.t - q.t).map((f) => f.w);
+  };
+
+  const outPos = [], outNor = [];
+  const emit = (p, n) => { outPos.push(p[0], p[1], p[2]); outNor.push(n[0], n[1], n[2]); };
+  const bary = (p, a, b, c) => {
+    const v0 = [b[0] - a[0], b[1] - a[1], b[2] - a[2]], v1 = [c[0] - a[0], c[1] - a[1], c[2] - a[2]], v2 = [p[0] - a[0], p[1] - a[1], p[2] - a[2]];
+    const d00 = v0[0] * v0[0] + v0[1] * v0[1] + v0[2] * v0[2], d01 = v0[0] * v1[0] + v0[1] * v1[1] + v0[2] * v1[2], d11 = v1[0] * v1[0] + v1[1] * v1[1] + v1[2] * v1[2];
+    const d20 = v2[0] * v0[0] + v2[1] * v0[1] + v2[2] * v0[2], d21 = v2[0] * v1[0] + v2[1] * v1[1] + v2[2] * v1[2];
+    const den = d00 * d11 - d01 * d01 || 1;
+    const v = (d11 * d20 - d01 * d21) / den, w = (d00 * d21 - d01 * d20) / den;
+    return [1 - v - w, v, w];
+  };
+  for (const tri of tris) {
+    const corners = tri.ids.map((i) => verts[i]);
+    const boundary = []; // vertex ids around the triangle, including points found on its edges
+    let split = false;
+    for (let k = 0; k < 3; k++) {
+      boundary.push(tri.ids[k]);
+      const extra = pointsOnEdge(tri.ids[k], tri.ids[(k + 1) % 3]);
+      if (extra.length) { split = true; boundary.push(...extra); }
+    }
+    const normalAt = (p) => {
+      const [u, v, w] = bary(p, corners[0], corners[1], corners[2]);
+      const n = [0, 1, 2].map((c) => u * tri.n[0][c] + v * tri.n[1][c] + w * tri.n[2][c]);
+      const l = Math.hypot(...n) || 1;
+      return [n[0] / l, n[1] / l, n[2] / l];
+    };
+    if (!split) {
+      for (let k = 0; k < 3; k++) emit(corners[k], tri.n[k]);
+      continue;
+    }
+    const centre = [0, 1, 2].map((c) => (corners[0][c] + corners[1][c] + corners[2][c]) / 3);
+    const cn = normalAt(centre);
+    for (let k = 0; k < boundary.length; k++) {
+      const p = verts[boundary[k]], q = verts[boundary[(k + 1) % boundary.length]];
+      emit(p, normalAt(p));
+      emit(q, normalAt(q));
+      emit(centre, cn);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(outPos, 3));
+  g.setAttribute('normal', new THREE.Float32BufferAttribute(outNor, 3));
+  return g;
+}
+
+// Outline edges for display: an edge is drawn when it is on a boundary or when the vertex normals on
+// its two sides differ by more than `angleDeg`. Using vertex normals (rather than triangle shapes)
+// keeps sliver triangles from the boolean step from producing stray lines.
+export function featureEdges(geometry, angleDeg = 30) {
+  const pos = geometry.attributes.position.array, nor = geometry.attributes.normal.array;
+  const cosLimit = Math.cos((angleDeg * Math.PI) / 180);
+  const Q = 1e4;
+  const key = (i) => `${Math.round(pos[i] * Q)},${Math.round(pos[i + 1] * Q)},${Math.round(pos[i + 2] * Q)}`;
+  const edges = new Map();
+  for (let t = 0; t < pos.length / 9; t++) {
+    for (let k = 0; k < 3; k++) {
+      const i = t * 9 + k * 3, j = t * 9 + ((k + 1) % 3) * 3;
+      const ki = key(i), kj = key(j);
+      if (ki === kj) continue;
+      const swap = ki > kj;
+      const rec = { a: swap ? j : i, b: swap ? i : j };
+      const ek = swap ? kj + '|' + ki : ki + '|' + kj;
+      const list = edges.get(ek);
+      if (list) list.push(rec);
+      else edges.set(ek, [rec]);
+    }
+  }
+  const dotN = (p, q) => nor[p] * nor[q] + nor[p + 1] * nor[q + 1] + nor[p + 2] * nor[q + 2];
+  const out = [];
+  for (const list of edges.values()) {
+    let feature = list.length !== 2;
+    if (!feature) feature = dotN(list[0].a, list[1].a) < cosLimit || dotN(list[0].b, list[1].b) < cosLimit;
+    if (feature) {
+      const r = list[0];
+      out.push(pos[r.a], pos[r.a + 1], pos[r.a + 2], pos[r.b], pos[r.b + 1], pos[r.b + 2]);
+    }
+  }
+  const g = new THREE.BufferGeometry();
+  g.setAttribute('position', new THREE.Float32BufferAttribute(out, 3));
+  return g;
+}
+
+// Copies a sketch's curves onto another frame by orthogonal projection along that frame's normal.
+// Returns entities (without ids) in the target frame's coordinates. Circles stay circles when the
+// planes are parallel; otherwise they become polylines (their projection is an ellipse).
+export function projectEntities(entities, fromFrame, toFrame) {
+  const parallel = Math.abs(fromFrame.n[0] * toFrame.n[0] + fromFrame.n[1] * toFrame.n[1] + fromFrame.n[2] * toFrame.n[2]) > 0.99999;
+  const map = (p) => toLocal(toFrame, toWorld(fromFrame, p[0], p[1]));
+  const out = [];
+  for (const e of entities) {
+    if (e.type === 'line') {
+      const a = map(e.a), b = map(e.b);
+      if (Math.hypot(b[0] - a[0], b[1] - a[1]) > EPS) out.push({ type: 'line', a, b, construction: !!e.construction });
+    } else if (parallel) {
+      out.push({ type: 'circle', c: map(e.c), r: e.r, construction: !!e.construction });
+    } else {
+      const pts = circlePoints(e.c, e.r).map(map);
+      pts.forEach((p, i) => out.push({ type: 'line', a: p, b: pts[(i + 1) % pts.length], construction: !!e.construction }));
+    }
+  }
+  return out;
 }
