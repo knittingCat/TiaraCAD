@@ -136,6 +136,8 @@ assert.equal(Object.keys(window.tiara.stats().errors).length, 0);
 const [a, b] = window.tiara.doc.features;
 window.tiara.selectShapes([a.id, b.id]);
 document.querySelector("#stack-shapes").click();
+window.tiara.pickObject(a.id);
+window.tiara.pickObject(b.id);
 assert.equal(window.tiara.shapeBounds()[0].min[1], 20);
 window.dispatchEvent(
   new window.KeyboardEvent("keydown", { key: "z", ctrlKey: true }),
@@ -323,49 +325,83 @@ console.log(
 );
 document.querySelector("#create-design").click();
 window.tiara.addShape("Box");
+window.tiara.addShape("Box");
 const pivotDoc = structuredClone(window.tiara.doc);
 pivotDoc.features[0].matrix = new original.namespace.Matrix4()
   .makeTranslation(30, 0, 0)
   .toArray();
 window.tiara.load(JSON.stringify(pivotDoc));
-select([pivotDoc.features[0].id]);
+window.tiara.selectShapes([]);
 document.querySelector("#pivot-tool").click();
-const pivotScreen = window.tiara.screen(0, 0, 0);
-pointer("pointerdown", ...pivotScreen);
-assert.ok(window.tiara.doc.pivot);
-form = document.querySelector("#tool-dialog form");
-for (const axis of ["x", "y", "z"])
-  form.querySelector(`[name=${axis}]`).value = "0";
-form.querySelector("[name=angle]").value = "90";
-form.dispatchEvent(
-  new window.Event("submit", { bubbles: true, cancelable: true }),
+assert.equal(document.querySelector("#object-tool-panel").hidden, false);
+window.tiara.pickObject(pivotDoc.features[0].id);
+window.tiara.pickObject(pivotDoc.features[1].id);
+assert.equal(document.querySelector("#object-tool-panel").hidden, true);
+assert.equal(document.querySelector("dialog[open]"), null);
+window.HTMLCanvasElement.prototype.setPointerCapture = () => {};
+window.HTMLCanvasElement.prototype.hasPointerCapture = () => false;
+window.tiara.refreshHandles();
+assert.equal(document.querySelector(".orbit-arcs").hidden, false);
+assert.equal(document.querySelectorAll(".orbit-arc[d]").length, 3);
+const [cx, cy] = window.tiara.screen(20, 10, 0);
+const [ex, ey] = window.tiara.screen(0, 10, -20);
+const arc = document.querySelector('[data-rotation-axis="y"]');
+arc.dispatchEvent(
+  new window.MouseEvent("pointerdown", {
+    clientX: cx,
+    clientY: cy,
+    button: 0,
+    bubbles: true,
+    cancelable: true,
+  }),
 );
+pointer("pointermove", ex, ey);
+pointer("pointerup", ex, ey);
 let bound = window.tiara.shapeBounds()[0];
 assert.ok(Math.abs((bound.min[0] + bound.max[0]) / 2) < 0.01);
 assert.ok(Math.abs((bound.min[2] + bound.max[2]) / 2 + 30) < 0.01);
-console.log("PASS pick pivot and rotate 90 degrees around a remote point");
-window.HTMLCanvasElement.prototype.setPointerCapture = () => {};
-window.HTMLCanvasElement.prototype.hasPointerCapture = () => false;
-document
-  .querySelector('[data-handle="rotate"]')
-  .dispatchEvent(
-    new window.MouseEvent("pointerdown", {
-      clientX: 0,
-      clientY: 0,
-      bubbles: true,
-      cancelable: true,
-    }),
-  );
-pointer("pointermove", 270, 0);
-pointer("pointerup", 270, 0);
-bound = window.tiara.shapeBounds()[0];
-assert.ok(Math.abs((bound.min[0] + bound.max[0]) / 2 + 30) < 0.01);
+const targetBounds = window.tiara.shapeBounds()[1];
+assert.ok(Math.abs(targetBounds.min[0] + 10) < 0.01);
 press("z");
 bound = window.tiara.shapeBounds()[0];
-assert.ok(Math.abs((bound.min[2] + bound.max[2]) / 2 + 30) < 0.01);
-document.querySelector("#pivot-tool").click();
-document.querySelector("#pivot-reset").click();
-assert.equal(window.tiara.doc.pivot, undefined);
+assert.ok(Math.abs((bound.min[0] + bound.max[0]) / 2 - 30) < 0.01);
 console.log(
-  "PASS rotation handles use pivot, pivot rotation is undoable, and center can be restored",
+  "PASS tool-first picking and visual arc rotate shape one around shape two center, preserving target and undo",
 );
+for (const [axis, from, to, expected] of [
+  ["x", [0, 30, 0], [0, 10, 20], [30, 0, 20]],
+  ["z", [20, 10, 0], [0, 30, 0], [-20, 40, 10]],
+]) {
+  key("Escape");
+  const next = structuredClone(pivotDoc);
+  next.features[0].matrix = new original.namespace.Matrix4()
+    .makeTranslation(30, 20, 10)
+    .toArray();
+  window.tiara.load(JSON.stringify(next));
+  document.querySelector("#pivot-tool").click();
+  next.features.forEach((f) => window.tiara.pickObject(f.id));
+  const begin = window.tiara.screen(...from),
+    end = window.tiara.screen(...to);
+  document
+    .querySelector(`.orbit-arc[data-rotation-axis="${axis}"]`)
+    .dispatchEvent(
+      new window.MouseEvent("pointerdown", {
+        clientX: begin[0],
+        clientY: begin[1],
+        button: 0,
+        bubbles: true,
+        cancelable: true,
+      }),
+    );
+  pointer("pointermove", ...end);
+  pointer("pointerup", ...end);
+  const bounds = window.tiara.shapeBounds()[0],
+    center = bounds.min.map((v, i) => (v + bounds.max[i]) / 2);
+  center.forEach((v, i) =>
+    assert.ok(
+      Math.abs(v - expected[i]) < 0.01,
+      `${axis} arc rotates the correct world axis`,
+    ),
+  );
+}
+console.log("PASS all three visual pivot axes produce the correct rotation");

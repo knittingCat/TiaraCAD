@@ -508,6 +508,7 @@ function setMode(m) {
   $('#t-screw').classList.toggle('active', m === 'place' && pl.type === 'screw');
   $('#t-text').classList.toggle('active', m === 'place' && pl.type === 'text');
   planeMeshes.forEach((p) => (p.visible = m === 'pickPlane' || (m === 'place' && pl.type === 'text')));
+  gOrigin.children.forEach(child => { if (child.isLine && child !== ground) child.visible = m !== 'idle'; });
   snapMarker.visible = false;
   ground.visible = m !== 'sketch';
   gGrid.visible = m === 'sketch';

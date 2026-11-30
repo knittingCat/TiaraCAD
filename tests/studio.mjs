@@ -113,9 +113,9 @@ const api = {
   },
   flash: (s) => (message = s),
   setRay: (e) => {
-    api.raycaster.ray.set(
-      new T.Vector3(e.clientX * 0.1, 100, e.clientY * 0.1),
-      new T.Vector3(0, -1, 0),
+    api.raycaster.setFromCamera(
+      new T.Vector2(e.clientX / 500 - 1, 1 - e.clientY / 350),
+      api.camera,
     );
   },
   setView: () => {},
@@ -143,7 +143,20 @@ function rebuild() {
   );
   window.dispatchEvent(new window.Event("tiara-change"));
 }
+api.camera.aspect = 1000 / 700;
+api.camera.position.set(80, 70, 100);
+api.camera.lookAt(0, 10, 0);
+api.camera.updateProjectionMatrix();
+api.camera.updateMatrixWorld();
 mountStudio(api);
+function screen(x, y, z) {
+  const p = new T.Vector3(x, y, z).project(api.camera);
+  return [(p.x + 1) * 500, (1 - p.y) * 350];
+}
+function tool(id, picks) {
+  click(id);
+  picks.forEach(window.tiara.pickObject);
+}
 const click = (id) => document.getElementById(id).click(),
   add = (name) => {
     window.tiara.addShape(name);
@@ -155,14 +168,14 @@ const a = add("Box"),
   b = add("Cylinder");
 assert.equal(doc.features.length, 2);
 api.select([a.id, b.id]);
-click("stack-shapes");
+tool("stack-shapes", [a.id, b.id]);
 assert.equal(bounds(a.id).min.y, bounds(b.id).max.y);
 console.log("PASS bottom to top: first shape rests on second");
 // Offset a shape and ensure XY alignment preserves its elevation.
 a.matrix = new T.Matrix4().makeTranslation(35, 40, 21).toArray();
 rebuild();
 api.select([a.id, b.id]);
-click("align-xy");
+tool("align-xy", [a.id, b.id]);
 assert.equal(bounds(a.id).getCenter(new T.Vector3()).x, 0);
 assert.equal(bounds(a.id).getCenter(new T.Vector3()).z, 0);
 assert.equal(bounds(a.id).min.y, 40);
@@ -171,22 +184,17 @@ a.matrix = new T.Matrix4().makeTranslation(0, 0, 0).toArray();
 b.matrix = new T.Matrix4().makeTranslation(10, 0, 0).toArray();
 rebuild();
 api.select([a.id, b.id]);
-click("group-shapes");
+tool("group-shapes", [a.id, b.id]);
 assert.equal(doc.features.length, 1);
 assert.equal(doc.features[0].children.length, 2);
 assert.ok(meshes.values().next().value.geometry.attributes.position.count > 0);
-click("ungroup-shapes");
+tool("ungroup-shapes", ids.slice());
 assert.equal(doc.features.length, 2);
 console.log("PASS boolean grouping and ungrouping");
 api.select([a.id]);
 click("slice-shape");
-let dialog = document.querySelector("#tool-dialog");
-dialog.querySelector("[name=height]").value = "8";
-dialog
-  .querySelector("form")
-  .dispatchEvent(
-    new window.Event("submit", { bubbles: true, cancelable: true }),
-  );
+document.querySelector("#object-tool-panel [name=height]").value = "8";
+window.tiara.pickObject(a.id);
 assert.equal(doc.features.find((x) => x.id === a.id).type, "solid");
 assert.ok(Math.abs(bounds(a.id).max.y - 8) < 0.001);
 const g = meshes.get(a.id).geometry,
@@ -209,21 +217,54 @@ function pointer(target, type, x, y) {
     }),
   );
 }
-function dragHandle(kind, dx, dy) {
+function dragHandle(kind, unused, dy) {
+  const box = bounds(a.id),
+    c = box.getCenter(new T.Vector3());
+  let start, end;
+  if (kind === "rotate") {
+    start = screen(c.x + 20, c.y, c.z);
+    end = screen(c.x, c.y, c.z - 20);
+  } else {
+    const p = c.clone();
+    p.y = box.max.y;
+    start = screen(...p);
+    p.y += kind === "lift" ? 10 : box.max.y - box.min.y;
+    end = screen(...p);
+  }
   pointer(
     document.querySelector(`[data-handle="${kind}"]`),
     "pointerdown",
-    0,
-    0,
+    ...start,
   );
-  pointer(canvas, "pointermove", dx, dy);
-  pointer(canvas, "pointerup", dx, dy);
+  pointer(canvas, "pointermove", ...end);
+  pointer(canvas, "pointerup", ...end);
 }
 api.select([a.id]);
 dragHandle("scale-height", 0, -120);
 assert.ok(Math.abs(bounds(a.id).max.y - 16) < 0.01);
 assert.ok(Math.abs(bounds(a.id).min.y) < 0.01);
 console.log("PASS on-shape height drag keeps the base on the workplane");
+const resizeBox = bounds(a.id).clone(),
+  resizeCenter = resizeBox.getCenter(new T.Vector3());
+let from = screen(resizeBox.min.x, resizeBox.min.y, resizeCenter.z),
+  to = screen(resizeBox.min.x - 5, resizeBox.min.y, resizeCenter.z);
+pointer(
+  document.querySelector('[data-handle="scale-west"]'),
+  "pointerdown",
+  ...from,
+);
+pointer(canvas, "pointermove", ...to);
+pointer(canvas, "pointerup", ...to);
+assert.ok(Math.abs(bounds(a.id).min.x - resizeBox.min.x + 5) < 0.01);
+assert.ok(Math.abs(bounds(a.id).max.x - resizeBox.max.x) < 0.01);
+assert.ok(Math.abs(bounds(a.id).max.z - resizeBox.max.z) < 0.01);
+assert.equal(document.querySelectorAll(".shape-handle.corner").length, 4);
+assert.equal(document.querySelectorAll(".shape-handle.edge").length, 4);
+assert.equal(document.querySelector('[data-handle="lift"]').textContent, "");
+console.log(
+  "PASS black edge handles resize a single axis from the opposite edge; four white corner handles and lift cone have no icon-button labels",
+);
+
 let input = document.querySelector('[data-size="x"]');
 input.value = "36";
 input.dispatchEvent(new window.Event("change"));
@@ -236,20 +277,20 @@ assert.ok(Math.abs(bounds(a.id).min.y - 10) < 0.01);
 console.log("PASS on-shape lift handle");
 const oldTop = bounds(a.id).max.y;
 click("workplane-tool");
-pointer(canvas, "pointerdown", 0, 0);
+pointer(canvas, "pointerdown", ...screen(0, oldTop, 0));
 assert.ok(Math.abs(doc.workplane.o[1] - oldTop) < 0.01);
 const placed = add("Box");
 assert.ok(Math.abs(bounds(placed.id).min.y - oldTop) < 0.01);
-click("delete-shapes");
+tool("delete-shapes", ids.slice());
 click("reset-workplane");
 assert.equal(doc.workplane.o[1], 0);
 console.log("PASS face workplane placement, grounded shapes, and reset");
 api.select([a.id]);
-click("duplicate-shapes");
+tool("duplicate-shapes", [a.id]);
 assert.equal(doc.features.length, 3);
 const duplicate = ids[0];
 assert.notEqual(duplicate, a.id);
-click("delete-shapes");
+tool("delete-shapes", ids.slice());
 assert.equal(doc.features.length, 2);
 console.log("PASS duplicate and delete");
 assert.equal(document.querySelector("#tree").hidden, true);

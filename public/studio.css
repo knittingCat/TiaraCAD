@@ -323,43 +323,188 @@ button:disabled {
   position: absolute;
   pointer-events: auto;
   transform: translate(-50%, -50%);
-  width: 25px;
-  height: 25px;
   padding: 0;
-  border-radius: 6px;
-  border: 2px solid #7455d8;
-  background: white;
-  color: #7455d8;
-  font-weight: 700;
-  box-shadow: 0 2px 7px #45387525;
+  width: 9px;
+  height: 9px;
+  min-width: 0;
+  border: 1px solid #34373c;
+  border-radius: 0;
+  background: #fff;
+  box-shadow: none;
   cursor: nwse-resize;
   touch-action: none;
 }
-.shape-handle.rotate,
-.shape-handle.rotate-x,
-.shape-handle.rotate-z {
-  border-radius: 50%;
-  width: 30px;
-  height: 30px;
-  font-size: 22px;
+.shape-handle::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+}
+.shape-handle.edge {
+  width: 7px;
+  height: 7px;
+  background: #25292d;
   cursor: ew-resize;
 }
-.shape-handle.rotate-x {
-  border-color: #e76c67;
-  color: #e76c67;
+.shape-handle.height {
+  width: 9px;
+  height: 9px;
+  cursor: ns-resize;
 }
-.shape-handle.rotate-z {
-  border-color: #42aa98;
-  color: #42aa98;
+.shape-handle:hover,
+.shape-handle:active {
+  background: #ec413e;
+  border-color: #b82f2c;
+  box-shadow: none;
 }
 .shape-handle.lift {
+  width: 13px;
+  height: 17px;
   border: 0;
-  background: #7455d8;
-  color: white;
+  border-radius: 0;
+  background: linear-gradient(90deg, #16191e, #555a62);
+  clip-path: polygon(50% 0, 100% 100%, 0 100%);
   cursor: ns-resize;
 }
-.shape-handle.scale-height {
-  cursor: ns-resize;
+.shape-handle.rotation {
+  width: 27px;
+  height: 27px;
+  border: 0;
+  border-radius: 0;
+  background: none !important;
+  box-shadow: none;
+  color: #20252c;
+  cursor: crosshair;
+}
+.shape-handle.rotation svg {
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  filter: drop-shadow(0 1px 1px white);
+}
+.shape-handle.rotation:hover {
+  color: #ed403b;
+}
+.selection-guides,
+.orbit-arcs {
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+}
+.selection-footprint {
+  fill: none;
+  stroke: #00a7c0;
+  stroke-width: 1;
+  stroke-dasharray: 4 3;
+}
+.height-guide {
+  stroke: #555d67;
+  stroke-width: 1;
+  stroke-dasharray: 3 4;
+}
+.orbit-arc {
+  fill: none;
+  stroke-width: 2;
+  pointer-events: stroke;
+  cursor: crosshair;
+}
+.orbit-hit {
+  fill: none;
+  stroke: transparent;
+  stroke-width: 16;
+  pointer-events: stroke;
+  cursor: crosshair;
+}
+.orbit-arc.axis-x {
+  stroke: #c85a54;
+}
+.orbit-arc.axis-y {
+  stroke: #429384;
+}
+.orbit-arc.axis-z {
+  stroke: #5381bf;
+}
+.orbit-arc:hover,
+.orbit-hit:hover + .orbit-arc {
+  stroke-width: 4;
+}
+.rotation-protractor {
+  position: absolute;
+  width: 180px;
+  height: 180px;
+  transform: translate(-50%, -50%);
+  overflow: visible;
+  pointer-events: none;
+  fill: #ffffffb3;
+  stroke: #3f4853;
+  stroke-width: 1;
+}
+.handle-feedback {
+  position: absolute;
+  padding: 3px 7px;
+  background: white;
+  border: 1px solid #a8b1bd;
+  border-radius: 3px;
+  color: #263343;
+  font:
+    12px ui-monospace,
+    monospace;
+  box-shadow: 0 1px 5px #0002;
+  white-space: nowrap;
+  pointer-events: none;
+}
+#object-tool-panel {
+  position: absolute;
+  top: 18px;
+  left: 155px;
+  width: 250px;
+  background: #fffefc;
+  padding: 16px;
+  border: 1px solid #dce2ea;
+  border-radius: 10px;
+  box-shadow: 0 5px 20px #28344b18;
+}
+#object-tool-panel h3 {
+  margin: 0 20px 8px 0;
+  font-size: 15px;
+}
+#object-tool-panel p {
+  font-size: 13px;
+  margin: 4px 0;
+  color: #526277;
+}
+.close-tool {
+  position: absolute;
+  right: 6px;
+  top: 5px;
+  padding: 2px 7px;
+  background: none;
+  border: 0;
+  font-size: 20px;
+}
+.pick-settings {
+  display: flex;
+  gap: 10px;
+  margin-top: 10px;
+}
+.pick-settings label {
+  display: flex;
+  flex-direction: column;
+  font-size: 12px;
+  gap: 4px;
+}
+.pick-settings input,
+.pick-settings select {
+  width: 100%;
+  padding: 5px;
+  border: 1px solid #dce2ea;
+  border-radius: 5px;
+  background: white;
+}
+.pick-error {
+  color: #bf3944 !important;
 }
 #shape-inspector {
   position: absolute;
@@ -1188,4 +1333,13 @@ dialog textarea {
 #shape-toolbar #show-hidden span {
   display: none;
 }
-.pivot-fields{display:flex;gap:10px}.pivot-fields label{width:33%}.pivot-fields input{width:100%}
+.pivot-fields {
+  display: flex;
+  gap: 10px;
+}
+.pivot-fields label {
+  width: 33%;
+}
+.pivot-fields input {
+  width: 100%;
+}

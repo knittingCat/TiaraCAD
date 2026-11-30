@@ -502,7 +502,7 @@ export function mountShortcuts(api) {
       let action;
       if (mod) {
         action = {
-          g: () => $(e.shiftKey ? "#ungroup-shapes" : "#group-shapes").click(),
+          g: () => (e.shiftKey ? api.directUngroup() : api.groupShapes()),
           b: () => api.groupShapes("bundle"),
           i: () => api.groupShapes("intersect"),
           l: () => property("lock"),

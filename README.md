@@ -15,13 +15,14 @@ The existing `tlib install knittingCat/TiaraCAD`, `tiaracad`, and `tiaracad-stop
 ## Shape editor
 
 - **Shapes:** drag a box, cylinder, sphere, cone, roof, wedge, torus, or pyramid from the right palette. Click a palette shape to add it at the workplane origin.
+- **Tool flow:** click a tool first, click the first shape, then the reference shape to apply it. Align has axis/anchor settings, and Slice has a cut-height setting in its picking panel. Unary tools need one object.
 - **Select:** click a shape, Shift-click to add/remove shapes, or drag a rectangle in empty space. Selection order matters for placement tools.
-- **On-shape controls:** drag a shape to move it, footprint/height handles to resize, the lift handle to raise it, or any of three rotation handles. Exact dimensions and color are editable in the shape inspector. Shift snaps rotation to 45°, constrains moves to one axis, and makes scaling uniform. Alt scales about the center or drags a copy.
-- **Rotate around pivot:** select shapes, click Pivot rotate, and pick a point on a shape or workplane. Enter exact pivot coordinates, an axis, and an angle, or cancel the dialog and use the rotation handles around that pivot. Use shape center resets the handles. Pivot settings are saved, and rotations support undo/redo.
+- **On-shape controls:** white corner squares resize width/depth, black midpoint handles resize one axis, the white top square changes height, and the black cone lifts. Curved arrows rotate, with a protractor while dragging. Drag a shape to move it, footprint/height handles to resize, the lift handle to raise it, or any of three rotation handles. Exact dimensions and color are editable in the shape inspector. Shift snaps rotation to 45°, constrains moves to one axis, and makes scaling uniform. Alt scales about the center or drags a copy.
+- **Rotate around object:** click the tool, click shape 1, then shape 2. Three rotation arcs appear around shape 2's center. Drag an arc to choose its axis and rotate shape 1 around that center. Shape 2 stays fixed; rotation supports undo/redo. Escape exits the tool.
 - **Group:** combine solids and subtract any selected hole shapes. Ungroup restores the original shapes with the group's transforms. Union, bundle, and intersect grouping are available through keyboard shortcuts.
 - **Align:** choose an axis and minimum, center, or maximum alignment. The last selected shape stays in place. **Align XY** centers the earlier selected shapes on the last shape without changing their heights.
-- **Bottom to top:** select exactly two shapes. The first moves to the second's top face and centers over it.
-- **Slice at height:** enter an absolute height in millimetres above the base workplane. The material above that height is removed and the result has a closed, flat top.
+- **Bottom to top:** click the tool, then two shapes in order. The first moves to the second's top face and centers over it.
+- **Slice at height:** click the tool, enter an absolute height in millimetres above the base workplane. The material above that height is removed and the result has a closed, flat top.
 - **Workplane:** activate the tool and click a flat face. New shapes and SVGs sit on that face. Shift flips its up direction. Reset plane returns to the base plane. The workplane is saved with the design.
 - **SVG import:** choose an SVG, enter width and thickness in millimetres, and import its filled outlines as a solid on the current workplane. Compound-path holes are preserved. Convert SVG text and strokes to filled outlines before importing. Raster images and embedded scripts are not imported.
 - **Ruler and notes:** place a ruler to read the selection's coordinates, or add notes to the workplane. Both are saved with your design. Click a note to edit it; clear its text to remove it.
@@ -56,7 +57,7 @@ Copy/paste uses the editor's own clipboard within the current app tab.
 
 ## Design library and Firebase
 
-The homepage contains your design library, search, previews, duplicate/delete actions, and a create-design button. Designs autosave on the device. Log in or create an account with email/password to sync them to Firebase project **tiaracad**.
+The homepage contains your design library, search, previews, duplicate/delete actions, and a create-design button. Designs autosave on the device. Log in or create an account with email/password to enable automatic cloud saving to Firebase project **tiaracad**. No Save action is required. Cloud writes are serialized, and failed saves retry automatically; the latest edit stays queued locally. Pending writes also use Firestore persistent caching across tabs.
 
 - Public client configuration: `public/firebase-config.json`.
 - Private records: `users/{uid}/designs/{designId}` in the default Firestore database.
@@ -89,7 +90,8 @@ Live Firebase verification also confirmed email account creation, owner cloud sa
 
 - `public/js/app.js`: original CAD engine, scene, sketch tools, file import/export, undo/redo.
 - `public/js/studio.js`: shape editor, geometry operations, workplanes, direct handles.
-- `public/js/pivot.js`: arbitrary pivot selection, numeric rotation, and rotation-handle integration.
+- `public/js/object-tools.js`: tool-first object picking and inline settings.
+- `public/js/pivot.js`: shape-to-shape center rotation with visual axis arcs.
 - `public/js/shortcuts.js`: keyboard commands, mirror, face mating, rulers, notes, shortcut help.
 - `public/js/svg-import.js`: SVG outline extrusion using the matching vendored Three.js SVG loader.
 - `public/js/library.js`: design library, device saves, authentication, Firestore synchronization.
