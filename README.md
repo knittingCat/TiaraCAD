@@ -39,6 +39,9 @@ A loft between two profiles. Click two profiles from two sketches (on different 
 ### Hole (`O`) and Screw
 Click a flat face, pick an ISO metric size (M2 to M12), and adjust depth or position. **Hole** cuts a hole, optionally **threaded** (a real modelled helical thread) and optionally through all. **Screw** adds a hex-head screw, threaded or plain, standing on the face with the shank going into the part. Both can be edited by double-clicking them.
 
+### Text (`T`)
+Click a flat face or an origin plane, type the text, pick a **font** (nine bundled ones: Helvetiker, Optimer and Droid in sans, serif, bold and mono), set the letter height, and set the **distance** like in Extrude. A positive distance raises the text as a new body; a **negative distance engraves** it into the bodies below. The position is the centre of the text. System fonts aren't available, only the bundled ones.
+
 ### Project (`P`)
 Copies a sketch onto a face as a **new sketch**. By default it goes on the top face of the object. Choose the source sketch in the list (or click it) and click another flat face to project there instead. The copy is independent of the original.
 

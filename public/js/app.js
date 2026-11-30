@@ -7,6 +7,7 @@ import {
   computePlanarFlags, projectEntities, weldTJunctions, featureEdges, loftGeometry,
 } from './geometry.js';
 import { METRIC, holeTool, screwGeometry } from './fasteners.js';
+import { FONTS, DEFAULT_FONT, fontIfReady, textProfiles } from './text.js';
 import { buildStep } from './step.js';
 
 const $ = (s) => document.querySelector(s);
@@ -171,8 +172,8 @@ function axisFor(sk, ax) {
 const validAxes = (sk) => ['y', 'x', 'z'].filter((k) => { try { axisFor(sk, { kind: k }); return true; } catch { return false; } });
 
 // These features erase material from existing bodies instead of making a body of their own:
-// an extrude with a negative distance, a hole, and a loft set to Difference.
-const isCut = (f) => (f.type === 'extrude' && !f.symmetric && f.distance < 0) || f.type === 'hole' || (f.type === 'loft' && f.op === 'difference');
+// an extrude or text with a negative distance, a hole, and a loft set to Difference.
+const isCut = (f) => ((f.type === 'extrude' && !f.symmetric) || f.type === 'text') && f.distance < 0 || f.type === 'hole' || (f.type === 'loft' && f.op === 'difference');
 
 // How far below a face a hole must reach to go all the way through the given bodies.
 function throughDepth(frame, boxes) {
@@ -204,6 +205,16 @@ function importGeometry(f) {
 function featureGeometry(f, boxes = []) {
   if (f.type === 'import') return importGeometry(f);
   if (f.type === 'screw') return screwGeometry(f.frame, f.center, f);
+  if (f.type === 'text') {
+    const font = fontIfReady(f.font, afterFontLoad);
+    if (!font) throw new Error('Loading the font...');
+    if (!f.text || !f.text.trim()) throw new Error('Type some text');
+    if (!(f.size > 0)) throw new Error('Text size must be greater than zero');
+    const items = textProfiles(font, f.text, f.size, f.center).map((profile) => ({ profile, frame: f.frame }));
+    if (!items.length) throw new Error('These characters have no outline in this font');
+    const h = Math.abs(f.distance);
+    return isCut(f) ? extrudeGeometry(items, -h, h + CUT_OVERSHOOT) : extrudeGeometry(items, 0, h);
+  }
   if (f.type === 'hole') {
     const depth = f.through ? throughDepth(f.frame, boxes) : f.depth;
     return holeTool(f.frame, f.center, { diameter: f.diameter, pitch: f.pitch, depth, threaded: f.threaded });
@@ -225,6 +236,12 @@ function makeBodyMesh(geometry) {
   const mesh = new THREE.Mesh(geometry, bodyMat.clone());
   mesh.add(new THREE.LineSegments(featureEdges(geometry), edgeMat));
   return mesh;
+}
+
+// A font arrived: rebuild whatever was waiting for it.
+function afterFontLoad() {
+  if (mode === 'place' && pl) updatePlacePreview();
+  else if (mode === 'idle') afterDocChange();
 }
 
 const evaluator = new Evaluator();
@@ -466,7 +483,8 @@ function setMode(m) {
   $('#t-loft').classList.toggle('active', m === 'op' && op.type === 'loft');
   $('#t-hole').classList.toggle('active', m === 'place' && pl.type === 'hole');
   $('#t-screw').classList.toggle('active', m === 'place' && pl.type === 'screw');
-  planeMeshes.forEach((p) => (p.visible = m === 'pickPlane'));
+  $('#t-text').classList.toggle('active', m === 'place' && pl.type === 'text');
+  planeMeshes.forEach((p) => (p.visible = m === 'pickPlane' || (m === 'place' && pl.type === 'text')));
   snapMarker.visible = false;
   ground.visible = m !== 'sketch';
   gGrid.visible = m === 'sketch';
@@ -983,11 +1001,14 @@ let pl = null; // { type, editing, face: { frame, geometry?, tri? } | null, cent
 
 function openPlace(type, feature) {
   if (mode !== 'idle') return;
-  pl = { type, editing: null, face: null, center: [0, 0], size: 'M6', threaded: true, depth: 10, through: false, length: 12, error: '' };
+  pl = { type, editing: null, face: null, center: [0, 0], size: 'M6', threaded: true, depth: 10, through: false, length: 12, text: 'Text', font: DEFAULT_FONT, height: 10, distance: 1, error: '' };
+  fontIfReady(DEFAULT_FONT, afterFontLoad);
   if (feature) {
     pl.editing = feature.id;
     pl.face = { frame: feature.frame };
-    for (const k of ['center', 'size', 'threaded', 'depth', 'through', 'length']) if (feature[k] !== undefined) pl[k] = JSON.parse(JSON.stringify(feature[k]));
+    const keys = type === 'text' ? ['center', 'text', 'font', 'distance'] : ['center', 'size', 'threaded', 'depth', 'through', 'length'];
+    for (const k of keys) if (feature[k] !== undefined) pl[k] = JSON.parse(JSON.stringify(feature[k]));
+    if (type === 'text') pl.height = feature.size;
     const m = bodyMeshes.get(feature.id);
     if (m) m.visible = false;
   }
@@ -1005,6 +1026,7 @@ function cancelPlace() {
 }
 
 function placeFields() {
+  if (pl.type === 'text') return { type: 'text', frame: pl.face && pl.face.frame, center: pl.center, text: pl.text, font: pl.font, size: pl.height, distance: pl.distance };
   const m = METRIC[pl.size];
   return { type: pl.type, frame: pl.face && pl.face.frame, center: pl.center, size: pl.size, diameter: m.d, pitch: m.p, threaded: pl.threaded, depth: pl.depth, through: pl.through, length: pl.length };
 }
@@ -1012,30 +1034,45 @@ function placeFields() {
 function renderPlaceDialog() {
   const d = $('#dialog');
   d.hidden = false;
-  const hole = pl.type === 'hole';
+  const hole = pl.type === 'hole', isText = pl.type === 'text';
   const sizes = Object.keys(METRIC).map((k) => `<option value="${k}"${k === pl.size ? ' selected' : ''}>${k} x ${METRIC[k].p}</option>`).join('');
-  d.innerHTML = `
-    <h3>${hole ? 'HOLE' : 'SCREW'}${pl.editing ? ' (EDIT)' : ''}</h3>
-    <div class="rows">
-      <label>Face</label><span class="val" id="p-face"></span>
-      <label>Size</label><select id="p-size">${sizes}</select>
-      <label>Threaded</label><input id="p-thr" type="checkbox"${pl.threaded ? ' checked' : ''}>
-      ${hole
+  const fonts = Object.keys(FONTS).map((k) => `<option${k === pl.font ? ' selected' : ''}>${esc(k)}</option>`).join('');
+  const specific = isText
+    ? `<label>Text</label><input id="p-text" type="text" value="${esc(pl.text)}">
+       <label>Font</label><select id="p-font">${fonts}</select>
+       <label>Height</label><input id="p-height" type="number" step="any" min="0" value="${pl.height}">
+       <label>Distance</label><input id="p-dist" type="number" step="any" value="${pl.distance}">
+       <label>Operation</label><span class="val" id="p-opname"></span>`
+    : `<label>Size</label><select id="p-size">${sizes}</select>
+       <label>Threaded</label><input id="p-thr" type="checkbox"${pl.threaded ? ' checked' : ''}>
+       ${hole
     ? `<label>Depth</label><input id="p-depth" type="number" step="any" min="0" value="${pl.depth}">
        <label>Through all</label><input id="p-through" type="checkbox"${pl.through ? ' checked' : ''}>`
-    : `<label>Length</label><input id="p-len" type="number" step="any" min="0" value="${pl.length}">`}
+    : `<label>Length</label><input id="p-len" type="number" step="any" min="0" value="${pl.length}">`}`;
+  d.innerHTML = `
+    <h3>${{ hole: 'HOLE', screw: 'SCREW', text: 'TEXT' }[pl.type]}${pl.editing ? ' (EDIT)' : ''}</h3>
+    <div class="rows">
+      <label>Face</label><span class="val" id="p-face"></span>
+      ${specific}
       <label>Position X</label><input id="p-x" type="number" step="any" value="${fmt(pl.center[0])}">
       <label>Position Y</label><input id="p-y" type="number" step="any" value="${fmt(pl.center[1])}">
       <div class="err" id="p-err"></div>
     </div>
     <div class="actions"><button id="p-cancel">Cancel</button><button id="p-ok" class="ok">OK</button></div>`;
   const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
-  on('#p-size', 'change', (e) => { pl.size = e.target.value; updatePlacePreview(); });
-  on('#p-thr', 'change', (e) => { pl.threaded = e.target.checked; updatePlacePreview(); });
-  if (hole) {
-    on('#p-depth', 'input', (e) => { pl.depth = parseFloat(e.target.value) || 0; updatePlacePreview(); });
-    on('#p-through', 'change', (e) => { pl.through = e.target.checked; updatePlacePreview(); });
-  } else on('#p-len', 'input', (e) => { pl.length = parseFloat(e.target.value) || 0; updatePlacePreview(); });
+  if (isText) {
+    on('#p-text', 'input', (e) => { pl.text = e.target.value; updatePlacePreview(); });
+    on('#p-font', 'change', (e) => { pl.font = e.target.value; updatePlacePreview(); });
+    on('#p-height', 'input', (e) => { pl.height = parseFloat(e.target.value) || 0; updatePlacePreview(); });
+    on('#p-dist', 'input', (e) => { pl.distance = parseFloat(e.target.value) || 0; updatePlacePreview(); });
+  } else {
+    on('#p-size', 'change', (e) => { pl.size = e.target.value; updatePlacePreview(); });
+    on('#p-thr', 'change', (e) => { pl.threaded = e.target.checked; updatePlacePreview(); });
+    if (hole) {
+      on('#p-depth', 'input', (e) => { pl.depth = parseFloat(e.target.value) || 0; updatePlacePreview(); });
+      on('#p-through', 'change', (e) => { pl.through = e.target.checked; updatePlacePreview(); });
+    } else on('#p-len', 'input', (e) => { pl.length = parseFloat(e.target.value) || 0; updatePlacePreview(); });
+  }
   on('#p-x', 'input', (e) => { pl.center[0] = parseFloat(e.target.value) || 0; updatePlacePreview(); });
   on('#p-y', 'input', (e) => { pl.center[1] = parseFloat(e.target.value) || 0; updatePlacePreview(); });
   $('#p-cancel').onclick = cancelPlace;
@@ -1046,15 +1083,16 @@ function renderPlaceDialog() {
 function updatePlacePreview() {
   gTemp.clear();
   pl.error = '';
-  if (!pl.face) pl.error = 'Click a flat face of a body to place it';
+  if (!pl.face) pl.error = pl.type === 'text' ? 'Click a flat face or an origin plane to place the text' : 'Click a flat face of a body to place it';
   else {
     if (pl.face.geometry) gTemp.add(faceHighlight(pl.face.geometry, pl.face.tri).mesh);
     try {
       const boxes = [...bodyMeshes.values()].filter((m) => m.visible).map((m) => m.geometry.boundingBox);
       const f = placeFields();
       const geometry = featureGeometry(f, boxes);
-      gTemp.add(new THREE.Mesh(geometry, pl.type === 'hole' ? cutPreviewMat : previewMat));
-      if (pl.type === 'hole' && !boxes.some((b) => b.intersectsBox(geometry.boundingBox))) pl.error = 'The hole does not touch any body';
+      const cut = isCut(f);
+      gTemp.add(new THREE.Mesh(geometry, cut ? cutPreviewMat : previewMat));
+      if (cut && !boxes.some((b) => b.intersectsBox(geometry.boundingBox))) pl.error = `The ${pl.type === 'hole' ? 'hole' : 'engraving'} does not touch any body`;
       if (pl.type === 'hole' && !pl.through && !(pl.depth > 0)) pl.error = 'Depth must be greater than zero';
       if (pl.type === 'screw' && !(pl.length > 0)) pl.error = 'Length must be greater than zero';
     } catch (err) {
@@ -1062,19 +1100,33 @@ function updatePlacePreview() {
     }
   }
   $('#p-face').textContent = pl.face ? 'Picked' : 'none';
+  if (pl.type === 'text') {
+    const cut = pl.distance < 0, name = $('#p-opname');
+    name.textContent = cut ? 'Cut (engrave)' : 'New Body (raised)';
+    name.style.color = cut ? '#c62828' : '';
+  }
   $('#p-err').textContent = pl.error;
   $('#p-ok').disabled = !!pl.error;
 }
 
 function placeClick(ev) {
   setRay(ev);
-  const hit = raycaster.intersectObjects([...bodyMeshes.values()].filter((m) => m.visible), false)[0];
+  // text can also go on an origin plane; holes and screws need a body face
+  const targets = [...bodyMeshes.values()].filter((m) => m.visible);
+  if (pl.type === 'text') targets.push(...planeMeshes);
+  const hit = raycaster.intersectObjects(targets, false)[0];
   if (!hit) return;
-  const planar = hit.object.geometry.userData.planar;
-  if (planar && !planar[hit.faceIndex]) { flash('That face is curved. Pick a flat face.'); return; }
-  const { normal } = faceHighlight(hit.object.geometry, hit.faceIndex);
-  const frame = frameFromNormal(normal.toArray(), hit.point.toArray());
-  pl.face = { frame, geometry: hit.object.geometry, tri: hit.faceIndex };
+  let frame;
+  if (hit.object.userData.plane) {
+    frame = hit.object.userData.plane.frame;
+    pl.face = { frame };
+  } else {
+    const planar = hit.object.geometry.userData.planar;
+    if (planar && !planar[hit.faceIndex]) { flash('That face is curved. Pick a flat face.'); return; }
+    const { normal } = faceHighlight(hit.object.geometry, hit.faceIndex);
+    frame = frameFromNormal(normal.toArray(), hit.point.toArray());
+    pl.face = { frame, geometry: hit.object.geometry, tri: hit.faceIndex };
+  }
   pl.center = toLocal(frame, hit.point.toArray()).map((v) => Math.round(v * 100) / 100);
   $('#p-x').value = fmt(pl.center[0]);
   $('#p-y').value = fmt(pl.center[1]);
@@ -1090,7 +1142,7 @@ function applyPlace() {
     Object.assign(f, fields);
   } else {
     doc.counters[pl.type] = (doc.counters[pl.type] || 0) + 1;
-    f = { id: newId(), name: (pl.type === 'hole' ? 'Hole' : 'Screw') + doc.counters[pl.type], profiles: [], hidden: false, ...fields };
+    f = { id: newId(), name: { hole: 'Hole', screw: 'Screw', text: 'Text' }[pl.type] + doc.counters[pl.type], profiles: [], hidden: false, ...fields };
     doc.features.push(f);
     doc.timeline.push({ kind: 'feature', id: f.id });
   }
@@ -1353,7 +1405,7 @@ function editItem(kind, id) {
   if (kind === 'sketch') startSketch(sketchById(id));
   else {
     const f = featureById(id);
-    if (f && (f.type === 'hole' || f.type === 'screw')) openPlace(f.type, f);
+    if (f && (f.type === 'hole' || f.type === 'screw' || f.type === 'text')) openPlace(f.type, f);
     else if (f && f.type !== 'import') openOp(f.type, f);
   }
 }
@@ -1505,6 +1557,7 @@ $('#t-hide').onclick = toggleHideSelected;
 $('#t-loft').onclick = () => openOp('loft');
 $('#t-hole').onclick = () => openPlace('hole');
 $('#t-screw').onclick = () => openPlace('screw');
+$('#t-text').onclick = () => openPlace('text');
 document.querySelectorAll('.sketch-tools [data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
 $('#s-construction').onclick = toggleConstruction;
 $('#s-delete').onclick = deleteSelectedEntities;
@@ -1571,6 +1624,7 @@ window.addEventListener('keydown', (ev) => {
     else if (k === 'p') openProject();
     else if (k === 'l') openOp('loft');
     else if (k === 'o') openPlace('hole');
+    else if (k === 't') openPlace('text');
     else if (k === 'h') toggleHideSelected();
     else if (ev.key === 'Delete' || ev.key === 'Backspace') {
       if (selected && selected.kind === 'feature') deleteFeature(selected.id);
