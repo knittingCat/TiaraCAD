@@ -32,6 +32,11 @@ The Fusion-style object browser and timeline are removed from the main interface
 ## Navigation and keyboard
 
 Right-drag or Ctrl-drag with the left button to orbit; middle-drag or Shift-right-drag to pan. Scroll or use +/− to zoom. F fits the selection. The ViewCube and left-side view buttons remain available.
+### Extrude (`E`)
+Click one or more profiles, **or any flat face of any body** (the top of text, the top and sides of a screw's hex head, the faces of a box). The face under the cursor highlights, and clicking it again deselects it. Set a distance and a direction (one side or symmetric). A face extrudes along its outward normal, so a positive distance builds a new body standing on the face and a negative distance cuts into the bodies behind it. Curved surfaces (a screw's thread, a cylinder wall) can't be picked. The picked face is copied into the feature, so it does not follow later changes to the body. A positive distance makes a new body. **A negative distance cuts**: it erases material from every body the shape passes through. The preview turns red and the operation reads "Cut".
+
+### Revolve
+Click a sketch profile **or any flat face of a body** (like Extrude), pick an axis, and set the angle. Axes: the world **X, Y or Z** axis, a line **through the middle of the profile** along its width or height, or the **axis of any screw** in the design. The axis must be parallel to the profile, but it can sit off to the side of it, so you can revolve a face around an axis that isn't in its plane. The profile must stay on one side of the axis: if the axis runs through the middle of it (for example a screw's hex flat around the screw's own axis) the sweep would cover the same ring twice, and you'll get a message instead. The dialog picks a valid axis for you.
 
 Press **?** or click the keyboard icon for the full shortcut reference. Mappings follow [Autodesk's keyboard shortcut sheet](https://assets.ctfassets.net/jl5ii4oqrdmc/6TNFVIF89KMN9CPLLH97U0/a1d49efd55bdf27b695b3a480f4f3448/Tinkercad_keyboard_shortcuts_2_up.pdf). Ctrl accepts Command on macOS; Alt accepts Option. Browsers or the operating system can reserve some combinations. Shortcuts leave text fields alone and use sketch bindings while editing a sketch.
 
@@ -51,10 +56,17 @@ Press **?** or click the keyboard icon for the full shortcut reference. Mappings
 | Drop / align / mirror | D / L / M |
 | Place workplane / at selection / show shape plane | W / Shift+W / E |
 | Place ruler / note / cruise | R / N / C |
+### Hole (`O`) and Screw
+Click a flat face, pick an ISO metric size (M2 to M12), and adjust depth or position. **Hole** cuts a hole, optionally **threaded** (a real modelled helical thread) and optionally through all. **Screw** adds a hex-head screw, threaded or plain, standing on the face with the shank going into the part. You can set the **head width** (across the flats) and **head height** yourself; choosing a size fills in the standard ISO head, and you can then change it. The head must be wider than the screw. Both can be edited by double-clicking them.
 
 Copy/paste uses the editor's own clipboard within the current app tab.
 
 ## Design library and Firebase
+### Import SVG
+Click Import SVG, choose an `.svg` file, then click a flat face or an origin plane and set the width (the height follows the drawing's proportions). The shapes arrive as an ordinary sketch of lines, with curves split into short segments, so you can extrude the shaded shapes, edit them, or project them. Strokes and fills both import as outlines, closed shapes become profiles, and shapes inside shapes become holes. Files over 4000 segments are refused: simplify them first.
+
+### Project (`P`)
+Copies a sketch onto a face as a **new sketch**. By default it goes on the top face of the object. Choose the source sketch in the list (or click it) and click another flat face to project there instead. The copy is independent of the original.
 
 The homepage contains your design library, search, previews, duplicate/delete actions, and a create-design button. Designs autosave on the device. Log in or create an account with email/password to sync them to Firebase project **tiaracad**.
 
@@ -64,6 +76,11 @@ The homepage contains your design library, search, previews, duplicate/delete ac
 - Firestore rules allow only the signed-in owner to read or write their designs. Other collections remain denied by default.
 - Cloud saves are limited to 800 KB of serialized model data plus a thumbnail. Larger designs remain available locally and can be downloaded as `.tiara` files.
 - Firebase SDK modules load from Google's CDN. The editor and device library continue to work if the cloud connection fails.
+### Move (`M`)
+Moves bodies. Select them first (click, or drag a box), then press `M` or click Move; or start Move and click the bodies (Shift-click adds more). Type how far to move along X (right), Y (up) and Z (toward you), in the current units. The moved bodies preview in blue. Move is a timeline feature: double-click it to change the offset, delete it to put the bodies back. Sketches stay where they are; only bodies move.
+
+### Hide (`H`)
+Hides or shows the selected body or sketch. The eye icons in the browser do the same.
 
 Email/password authentication and the included Firestore rules have been deployed. To redeploy configuration or publish hosting:
 
