@@ -8,6 +8,9 @@ const dom = new JSDOM(await readFile("public/index.html", "utf8"), {
 });
 const { window } = dom,
   { document } = window;
+const uncaughtErrors = [];
+window.addEventListener("error", (event) => uncaughtErrors.push(event.error));
+window.HTMLCanvasElement.prototype.releasePointerCapture = () => {};
 window.HTMLDialogElement.prototype.showModal = function () {
   this.open = true;
 };
@@ -405,3 +408,101 @@ for (const [axis, from, to, expected] of [
   );
 }
 console.log("PASS all three visual pivot axes produce the correct rotation");
+key("Escape");
+document.querySelector("#create-design").click();
+window.tiara.addShape("Box");
+window.tiara.addShape("Box");
+const alignDoc = structuredClone(window.tiara.doc);
+alignDoc.features[1].matrix = new original.namespace.Matrix4()
+  .makeTranslation(70, 30, 40)
+  .toArray();
+window.tiara.load(JSON.stringify(alignDoc));
+window.tiara.selectShapes([]);
+document.querySelector("#align-shapes").click();
+alignDoc.features.forEach((f) => window.tiara.pickObject(f.id));
+assert.equal(document.querySelectorAll(".alignment-dot").length, 9);
+const beforeHover = JSON.stringify(window.tiara.doc);
+const horizontalCenter = document.querySelector(
+  '[data-align-axis="x"][data-align-anchor="center"]',
+);
+horizontalCenter.dispatchEvent(
+  new window.MouseEvent("pointerover", { bubbles: true }),
+);
+assert.equal(JSON.stringify(window.tiara.doc), beforeHover);
+horizontalCenter.click();
+assert.ok(Math.abs(window.tiara.shapeBounds()[0].min[0] - 60) < 1e-5);
+assert.ok(Math.abs(window.tiara.shapeBounds()[0].min[1]) < 1e-5);
+press("z");
+assert.ok(Math.abs(window.tiara.shapeBounds()[0].min[0] + 10) < 1e-5);
+assert.equal(document.querySelector("#alignment-controls").hidden, false);
+pointer("pointerdown", -10000, -10000);
+assert.equal(document.querySelector("#alignment-controls").hidden, true);
+console.log(
+  "PASS alignment commits are undoable, hover does not commit, and clicking empty space exits",
+);
+key("Escape");
+document.querySelector("#create-design").click();
+window.tiara.addShape("Box");
+document.querySelector("#t-hole").click();
+let clickPoint = window.tiara.screen(7, 20, 4);
+pointer("pointerdown", ...clickPoint);
+pointer("pointerup", ...clickPoint);
+assert.equal(document.querySelector("#p-thr").checked, true);
+assert.ok(Math.abs(Number(document.querySelector("#p-x").value)) < 1e-5);
+assert.ok(Math.abs(Number(document.querySelector("#p-y").value)) < 1e-5);
+document.querySelector("#p-cancel").click();
+document.querySelector("#t-screw").click();
+clickPoint = window.tiara.screen(10, 14, 3);
+pointer("pointerdown", ...clickPoint);
+pointer("pointerup", ...clickPoint);
+assert.ok(Math.abs(Number(document.querySelector("#p-x").value)) < 1e-5);
+assert.ok(Math.abs(Number(document.querySelector("#p-y").value) - 10) < 1e-5);
+document.querySelector("#p-ok").click();
+const centeredScrew = window.tiara.doc.features.find((f) => f.type === "screw");
+assert.ok(centeredScrew);
+assert.ok(Math.abs(centeredScrew.frame.n[0] - 1) < 1e-5);
+const installedCenter = new original.namespace.Vector3(...centeredScrew.frame.o)
+  .addScaledVector(
+    new original.namespace.Vector3(...centeredScrew.frame.u),
+    centeredScrew.center[0],
+  )
+  .addScaledVector(
+    new original.namespace.Vector3(...centeredScrew.frame.v),
+    centeredScrew.center[1],
+  );
+assert.ok(
+  installedCenter.distanceTo(new original.namespace.Vector3(10, 10, 0)) < 1e-5,
+);
+console.log(
+  "PASS threaded Hole and Screw snap off-center clicks to the face center and follow its normal",
+);
+
+assert.equal(uncaughtErrors.length, 0, "No unhandled UI errors");
+key("Escape");
+document.querySelector("#create-design").click();
+document.querySelector('[data-shape="Box"]').click();
+assert.equal(window.tiara.doc.features.length, 0);
+const ghostPoint = window.tiara.screen(19, 0, -12);
+document
+  .querySelector("#view")
+  .dispatchEvent(
+    new window.MouseEvent("pointermove", {
+      clientX: ghostPoint[0],
+      clientY: ghostPoint[1],
+      buttons: 0,
+      bubbles: true,
+    }),
+  );
+assert.equal(window.tiara.doc.features.length, 0);
+pointer("pointerdown", ...ghostPoint);
+pointer("pointerup", ...ghostPoint);
+assert.equal(window.tiara.stats().bodies, 1);
+assert.ok(Math.abs(window.tiara.shapeBounds()[0].min[0] - 9) < 1e-5);
+press("z");
+assert.equal(window.tiara.stats().bodies, 0);
+press("z", true);
+assert.equal(window.tiara.stats().bodies, 1);
+assert.equal(uncaughtErrors.length, 0);
+console.log(
+  "PASS free-mouse ghost placement integrates with the real editor and undo/redo",
+);

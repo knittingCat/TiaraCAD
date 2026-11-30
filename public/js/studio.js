@@ -11,6 +11,8 @@ import {
   frameFromNormal,
   frameMatrix,
 } from "./geometry.js";
+import { mountShapePlacement } from "./shape-placement.js";
+import { mountAlign } from "./align.js";
 import { mountObjectTools } from "./object-tools.js";
 import { mountPivot } from "./pivot.js";
 import { mountShortcuts } from "./shortcuts.js";
@@ -257,19 +259,18 @@ export function mountStudio(api) {
     api.commit();
     update();
   }
-  function addShape(shape, event) {
-    if (api.getMode() !== "idle")
-      return api.flash("Finish the current tool first.");
+  function placementMatrix(event) {
     let point = new THREE.Vector3(...plane.o);
     if (event) {
       api.setRay(event);
-      api.raycaster.ray.intersectPlane(
+      const hit = api.raycaster.ray.intersectPlane(
         new THREE.Plane().setFromNormalAndCoplanarPoint(
           new THREE.Vector3(...plane.n),
           point,
         ),
         point,
       );
+      if (!hit) return null;
     }
     const local = point.clone().sub(new THREE.Vector3(...plane.o));
     const u = new THREE.Vector3(...plane.u),
@@ -282,6 +283,13 @@ export function mountStudio(api) {
     matrix.setPosition(
       new THREE.Vector3(...plane.o).addScaledVector(u, x).addScaledVector(v, z),
     );
+    return matrix;
+  }
+  function addShape(shape, event, placedMatrix) {
+    if (api.getMode() !== "idle")
+      return api.flash("Finish the current tool first.");
+    const matrix = placedMatrix || placementMatrix(event);
+    if (!matrix) return;
     const id = api.newId(),
       f = {
         id,
@@ -312,9 +320,9 @@ export function mountStudio(api) {
   $("#shape-palette").innerHTML =
     SHAPES.map(
       (s, i) =>
-        `<button class="shape-card" draggable="true" data-shape="${s}" title="Drag ${s.toLowerCase()} onto the workplane"><svg viewBox="-10 0 56 64" style="color:${colors[i % colors.length]}"><g fill="currentColor" stroke="rgba(0,0,0,.15)" stroke-width="1.5" stroke-linejoin="round">${icons[s]}</g></svg><span>${s}</span></button>`,
+        `<button class="shape-card" draggable="true" data-shape="${s}" title="Choose ${s.toLowerCase()}, then click the workplane to place it"><svg viewBox="-10 0 56 64" style="color:${colors[i % colors.length]}"><g fill="currentColor" stroke="rgba(0,0,0,.15)" stroke-width="1.5" stroke-linejoin="round">${icons[s]}</g></svg><span>${s}</span></button>`,
     ).join("") +
-    '<p class="palette-tip">Click to add at the origin.<br>Shift-click shapes to select more.</p><label class="snap-control">Snap grid<select id="shape-snap"><option value="1">1 mm</option><option value="0.5">0.5 mm</option><option value="0.1">0.1 mm</option><option value="5">5 mm</option></select></label>';
+    '<p class="palette-tip">Choose a shape, move its ghost, then click to place.<br>Escape cancels.</p><label class="snap-control">Snap grid<select id="shape-snap"><option value="1">1 mm</option><option value="0.5">0.5 mm</option><option value="0.1">0.1 mm</option><option value="5">5 mm</option></select></label>';
   try {
     if (!canvas.ownerDocument.defaultView.WebGLRenderingContext)
       throw new Error("Use vector previews when WebGL is unavailable");
@@ -354,25 +362,21 @@ export function mountStudio(api) {
     /* Vector previews remain available when WebGL contexts are limited. */
   }
   $("#shape-snap").onchange = (e) => (snap = Number(e.target.value));
-  $("#shape-palette").addEventListener("dragstart", (e) => {
-    const b = e.target.closest("[data-shape]");
-    if (b) {
-      e.dataTransfer.setData("application/tiara-shape", b.dataset.shape);
-      e.dataTransfer.effectAllowed = "copy";
-    }
-  });
-  $("#shape-palette").onclick = (e) => {
-    const b = e.target.closest("[data-shape]");
-    if (b) addShape(b.dataset.shape);
-  };
-  canvas.addEventListener("dragover", (e) => {
-    e.preventDefault();
-    e.dataTransfer.dropEffect = "copy";
-  });
-  canvas.addEventListener("drop", (e) => {
-    e.preventDefault();
-    const shape = e.dataTransfer.getData("application/tiara-shape");
-    if (SHAPES.includes(shape)) addShape(shape, e);
+  const placement = mountShapePlacement({
+    ...api,
+    shapes: SHAPES,
+    geometry: shapeGeometry,
+    matrixAt: placementMatrix,
+    colorFor: (shape) => colors[SHAPES.indexOf(shape) % colors.length],
+    add: (shape, matrix) => addShape(shape, null, matrix),
+    prepare: () => {
+      objectTools.cancel();
+      alignTool.cancel();
+      shortcuts.cancel();
+      pivotTool.cancelPicking();
+      pickingPlane = false;
+      $("#workplane-tool").classList.remove("active");
+    },
   });
   const svgButton = document.createElement("button");
   svgButton.id = "import-svg";
@@ -466,14 +470,6 @@ export function mountStudio(api) {
     finish();
   }
   $("#align-xy").onclick = () => align(["x", "z"]);
-  $("#align-shapes").onclick = () => {
-    if (!requireItems(2)) return;
-    dialog(
-      "Align shapes",
-      '<p>The last selected shape stays in place.</p><label>Axis<select name="axis"><option value="x">X · left / right</option><option value="z">Y · front / back</option><option value="y">Z · height</option></select></label><label>Alignment<select name="anchor"><option value="center">Center</option><option value="min">Minimum</option><option value="max">Maximum</option></select></label>',
-      (data) => align([data.get("axis")], data.get("anchor")),
-    );
-  };
   $("#stack-shapes").onclick = () => {
     const items = requireItems(2);
     if (!items) return;
@@ -674,11 +670,13 @@ export function mountStudio(api) {
       : "Workplane · 0 mm";
   }
   function setPlane(next) {
+    placement.cancel();
     syncPlane(next);
     api.getDoc().workplane = plane;
     api.commit();
   }
   $("#workplane-tool").onclick = () => {
+    placement.cancel();
     pickingPlane = !pickingPlane;
     $("#workplane-tool").classList.toggle("active", pickingPlane);
     api.flash(
@@ -691,6 +689,10 @@ export function mountStudio(api) {
     (e) => {
       if (api.getMode() !== "idle" || e.button !== 0) return;
       if (e.ctrlKey || e.metaKey) return;
+      if (alignTool?.pointerDown(e)) {
+        e.stopImmediatePropagation();
+        return;
+      }
       if (objectTools?.pointerDown(e)) {
         e.stopImmediatePropagation();
         return;
@@ -1193,6 +1195,11 @@ export function mountStudio(api) {
   }
   const handleRay = new THREE.Raycaster();
   function positionHandles() {
+    if (alignTool.active) {
+      handles.hidden = true;
+      requestAnimationFrame(positionHandles);
+      return;
+    }
     const items = selected(),
       rect = canvas.getBoundingClientRect();
     if (
@@ -1333,9 +1340,23 @@ export function mountStudio(api) {
   const objectTools = mountObjectTools({
     ...api,
     cancelOtherTools: () => {
+      placement.cancel();
       pickingPlane = false;
       shortcuts.cancel();
       pivotTool.cancelPicking();
+      alignTool.cancel();
+    },
+  });
+  const alignTool = mountAlign({
+    ...api,
+    transform,
+    finish,
+    prepare: () => {
+      placement.cancel();
+      objectTools.cancel();
+      shortcuts.cancel();
+      pivotTool.cancelPicking();
+      pickingPlane = false;
     },
   });
   const directUngroup = $("#ungroup-shapes").onclick;
@@ -1381,20 +1402,21 @@ export function mountStudio(api) {
         },
       });
   }
-  $("#align-shapes").onclick = () =>
+  $("#align-shapes").onclick = () => {
+    if (alignTool.active) {
+      alignTool.cancel();
+      return;
+    }
     objectTools.begin({
       name: "Align",
       count: 2,
       button: $("#align-shapes"),
-      firstLabel: "Click the shape to move.",
-      secondLabel: "Click the reference shape.",
-      settings:
-        '<label>Axis<select name="axis"><option value="xyz">All axes</option><option value="x">X</option><option value="z">Y</option><option value="y">Z · height</option></select></label><label>Alignment<select name="anchor"><option value="center">Center</option><option value="min">Minimum</option><option value="max">Maximum</option></select></label>',
-      complete: (ids, data) => {
-        api.select(ids);
-        align([...data.get("axis")], data.get("anchor"));
-      },
+      firstLabel: "Click the first shape.",
+      secondLabel:
+        "Click the stationary reference shape. Then choose an alignment dot.",
+      complete: (ids) => alignTool.open(ids, ids[1]),
     });
+  };
   $("#slice-shape").onclick = () =>
     objectTools.begin({
       name: "Slice at height",
@@ -1409,6 +1431,11 @@ export function mountStudio(api) {
       },
     });
   const shortcuts = mountShortcuts({
+    startAlignSelection: () => {
+      const ids = api.ids();
+      if (ids.length >= 2) alignTool.open(ids);
+      else $("#align-shapes").click();
+    },
     directUngroup,
     directGroup,
     ...api,
@@ -1422,8 +1449,10 @@ export function mountStudio(api) {
     dialog,
     setPlane,
     cancelPlane: () => {
+      placement.cancel();
       pickingPlane = false;
       pivotTool.cancelPicking();
+      alignTool.cancel();
     },
     getPlane: () => plane,
     getSnap: () => snap,
@@ -1438,6 +1467,7 @@ export function mountStudio(api) {
     getPlane: () => plane,
     cancelHelpers: () => shortcuts.cancel(),
     cancelPlane: () => {
+      placement.cancel();
       pickingPlane = false;
       $("#workplane-tool").classList.remove("active");
     },
@@ -1448,7 +1478,10 @@ export function mountStudio(api) {
   positionHandles();
   Object.assign(window.tiara, {
     addShape,
-    refreshHandles: positionHandles,
+    refreshHandles: () => {
+      positionHandles();
+      alignTool.refresh();
+    },
     pickObject: objectTools.pick,
     selectShapes: (ids) => api.select(ids),
     shapeBounds: () =>

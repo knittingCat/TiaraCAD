@@ -1343,3 +1343,76 @@ dialog textarea {
 .pivot-fields input {
   width: 100%;
 }
+#alignment-controls {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+  z-index: 3;
+}
+#alignment-controls .alignment-guides {
+  position: absolute;
+  width: 100%;
+  height: 100%;
+  overflow: visible;
+  pointer-events: none;
+  stroke: #35424b;
+  stroke-width: 1;
+  stroke-dasharray: 2 3;
+}
+#alignment-controls .alignment-dot {
+  position: absolute;
+  width: 10px;
+  height: 10px;
+  padding: 0;
+  border: 1px solid #1b2026;
+  border-radius: 50%;
+  background: #20252b;
+  transform: translate(-50%, -50%);
+  box-shadow: 0 0 0 1px #fff8;
+  pointer-events: auto;
+  cursor: pointer;
+}
+#alignment-controls .alignment-dot::after {
+  content: "";
+  position: absolute;
+  inset: -6px;
+  border-radius: 50%;
+}
+#alignment-controls .alignment-dot.aligned {
+  background: #b5bec5;
+  border-color: #7f8b94;
+}
+#alignment-controls .alignment-dot:hover,
+#alignment-controls .alignment-dot:focus-visible {
+  background: #e54536;
+  border-color: #b52a22;
+  box-shadow: 0 0 0 2px #fff;
+}
+#alignment-panel {
+  position: absolute;
+  left: 155px;
+  top: 18px;
+  max-width: 280px;
+  padding: 14px 16px;
+  background: #fffefc;
+  border: 1px solid #dce2ea;
+  border-radius: 10px;
+  box-shadow: 0 5px 20px #28344b18;
+  z-index: 4;
+}
+#alignment-panel h3 {
+  font-size: 15px;
+  margin: 0 0 8px;
+}
+#alignment-panel p {
+  font-size: 12px;
+  line-height: 1.5;
+  margin: 6px 0;
+  color: #526277;
+}
+#alignment-panel button {
+  font-size: 12px;
+  padding: 5px 9px;
+  margin: 5px 5px 0 0;
+}
+#view.placing-shape{cursor:crosshair}.shape-card.placing{background:#e4f3f8;outline:2px solid #278da8;outline-offset:-2px}

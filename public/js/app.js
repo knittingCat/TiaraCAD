@@ -4,6 +4,7 @@ import { Brush, Evaluator, SUBTRACTION } from 'three-bvh-csg';
 import {
   frameFromNormal, frameMatrix, toWorld, toLocal, entityPolyline, distToEntity,
   computeProfiles, profileAt, extrudeGeometry, revolveGeometry, coplanarTriangles,
+  computePlanarFlags, projectEntities, weldTJunctions, featureEdges, loftGeometry, planarFaceCenter,
   computePlanarFlags, projectEntities, weldTJunctions, featureEdges, loftGeometry, translateGeometry, facePatch, inProfile,
 } from './geometry.js';
 import { METRIC, holeTool, screwGeometry } from './fasteners.js';
@@ -1161,6 +1162,8 @@ function renderPlaceDialog() {
 function updatePlacePreview() {
   gTemp.clear();
   pl.error = '';
+  if (!pl.face) pl.error = pl.type === 'text' ? 'Click a flat face or an origin plane to place the text' : 'Click a flat face to center the hole or screw on it';
+  else {
   if (!pl.face) pl.error = pl.type === 'text' || pl.type === 'svg' ? `Click a flat face or an origin plane to place the ${pl.type === 'svg' ? 'drawing' : 'text'}` : 'Click a flat face of a body to place it';
   else if (pl.type === 'svg') {
     if (!(pl.width > 0)) pl.error = 'Width must be greater than zero';
@@ -1185,7 +1188,7 @@ function updatePlacePreview() {
       pl.error = err.message;
     }
   }
-  $('#p-face').textContent = pl.face ? 'Picked' : 'none';
+  $('#p-face').textContent = pl.face ? (pl.type === 'text' ? 'Picked' : 'Centered on face') : 'none';
   if (pl.type === 'text') {
     const cut = pl.distance < 0, name = $('#p-opname');
     name.textContent = cut ? 'Cut (engrave)' : 'New Body (raised)';
@@ -1203,6 +1206,7 @@ function placeClick(ev) {
   const hit = raycaster.intersectObjects(targets, false)[0];
   if (!hit) return;
   let frame;
+  let placementPoint = hit.point;
   if (hit.object.userData.plane) {
     frame = hit.object.userData.plane.frame;
     pl.face = { frame };
@@ -1210,10 +1214,11 @@ function placeClick(ev) {
     const planar = hit.object.geometry.userData.planar;
     if (planar && !planar[hit.faceIndex]) { flash('That face is curved. Pick a flat face.'); return; }
     const { normal } = faceHighlight(hit.object.geometry, hit.faceIndex);
-    frame = frameFromNormal(normal.toArray(), hit.point.toArray());
+    if (pl.type === 'hole' || pl.type === 'screw') placementPoint = planarFaceCenter(hit.object.geometry, hit.faceIndex);
+    frame = frameFromNormal(normal.toArray(), placementPoint.toArray());
     pl.face = { frame, geometry: hit.object.geometry, tri: hit.faceIndex };
   }
-  pl.center = toLocal(frame, hit.point.toArray()).map((v) => Math.round(v * 100) / 100);
+  pl.center = toLocal(frame, placementPoint.toArray());
   $('#p-x').value = fmtU(pl.center[0]);
   $('#p-y').value = fmtU(pl.center[1]);
   updatePlacePreview();

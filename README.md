@@ -14,17 +14,18 @@ The existing `tlib install knittingCat/TiaraCAD`, `tiaracad`, and `tiaracad-stop
 
 ## Shape editor
 
-- **Shapes:** drag a box, cylinder, sphere, cone, roof, wedge, torus, or pyramid from the right palette. Click a palette shape to add it at the workplane origin.
-- **Tool flow:** click a tool first, click the first shape, then the reference shape to apply it. Align has axis/anchor settings, and Slice has a cut-height setting in its picking panel. Unary tools need one object.
+- **Shapes:** drag a box, cylinder, sphere, cone, roof, wedge, torus, or pyramid from the right palette. Or click a palette shape, move the translucent ghost freely over the workplane, and click to place it. Escape cancels without creating anything. Ghost placement follows grid snap and custom workplanes.
+- **Tool flow:** click a tool first, click the first shape, then the reference shape to apply it. Align opens nine visual alignment dots after the two picks; Slice has a cut-height setting in its picking panel. Unary tools need one object.
 - **Select:** click a shape, Shift-click to add/remove shapes, or drag a rectangle in empty space. Selection order matters for placement tools.
 - **On-shape controls:** white corner squares resize width/depth, black midpoint handles resize one axis, the white top square changes height, and the black cone lifts. Curved arrows rotate, with a protractor while dragging. Drag a shape to move it, footprint/height handles to resize, the lift handle to raise it, or any of three rotation handles. Exact dimensions and color are editable in the shape inspector. Shift snaps rotation to 45°, constrains moves to one axis, and makes scaling uniform. Alt scales about the center or drags a copy.
 - **Rotate around object:** click the tool, click shape 1, then shape 2. Three rotation arcs appear around shape 2's center. Drag an arc to choose its axis and rotate shape 1 around that center. Shape 2 stays fixed; rotation supports undo/redo. Escape exits the tool.
 - **Group:** combine solids and subtract any selected hole shapes. Ungroup restores the original shapes with the group's transforms. Union, bundle, and intersect grouping are available through keyboard shortcuts.
-- **Align:** choose an axis and minimum, center, or maximum alignment. The last selected shape stays in place. **Align XY** centers the earlier selected shapes on the last shape without changing their heights.
+- **Align:** click the tool, the first shape, and the reference shape. Nine dots appear: minimum, center, and maximum along each axis. Hover to preview without changing the document; click a dot to align only its axis. Click a selected shape to keep it fixed, or choose Use selection bounds to align around the whole selection. Aligned dots turn gray. You can apply several axes before clicking empty space, Done, or Escape. With two or more shapes already selected, **L** opens Align using the whole selection's bounds. **Align XY** remains a separate one-step tool that centers the first shape on the reference without changing height.
 - **Bottom to top:** click the tool, then two shapes in order. The first moves to the second's top face and centers over it.
 - **Slice at height:** click the tool, enter an absolute height in millimetres above the base workplane. The material above that height is removed and the result has a closed, flat top.
 - **Workplane:** activate the tool and click a flat face. New shapes and SVGs sit on that face. Shift flips its up direction. Reset plane returns to the base plane. The workplane is saved with the design.
 - **SVG import:** choose an SVG, enter width and thickness in millimetres, and import its filled outlines as a solid on the current workplane. Compound-path holes are preserved. Convert SVG text and strokes to filled outlines before importing. Raster images and embedded scripts are not imported.
+- **Threaded holes and screws:** click a flat face to place the tool at its geometric center, oriented perpendicular to the face. Position fields remain available for deliberate offsets.
 - **Ruler and notes:** place a ruler to read the selection's coordinates, or add notes to the workplane. Both are saved with your design. Click a note to edit it; clear its text to remove it.
 - **Cruise:** select shapes, press C, click a source face, then a face on another shape. The selection rotates and translates to mate those faces.
 
@@ -107,6 +108,8 @@ Live Firebase verification also confirmed email account creation, owner cloud sa
 
 - `public/js/app.js`: original CAD engine, scene, sketch tools, file import/export, undo/redo.
 - `public/js/studio.js`: shape editor, geometry operations, workplanes, direct handles.
+- `public/js/shape-placement.js`: free-mouse ghost placement, cancellation, and drag-and-drop preview.
+- `public/js/align.js`: visual alignment dots, non-destructive hover previews, reference selection, and axis alignment.
 - `public/js/object-tools.js`: tool-first object picking and inline settings.
 - `public/js/pivot.js`: shape-to-shape center rotation with visual axis arcs.
 - `public/js/shortcuts.js`: keyboard commands, mirror, face mating, rulers, notes, shortcut help.

@@ -532,7 +532,7 @@ export function mountShortcuts(api) {
           s: () => property("solid"),
           t: () => property("transparent"),
           d: drop,
-          l: () => $("#align-shapes").click(),
+          l: () => api.startAlignSelection(),
           m: mirror,
           w: () => {
             if (e.shiftKey) {
