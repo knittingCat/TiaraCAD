@@ -1026,13 +1026,17 @@ let pl = null; // { type, editing, face: { frame, geometry?, tri? } | null, cent
 
 function openPlace(type, feature) {
   if (mode !== 'idle') return;
-  pl = { type, editing: null, face: null, center: [0, 0], size: 'M6', threaded: true, depth: defaultLength(), through: false, length: defaultLength() * 1.2, text: 'Text', font: DEFAULT_FONT, height: defaultLength(), distance: defaultLength() / 10, width: defaultLength() * 4, error: '' };
+  pl = { type, editing: null, face: null, center: [0, 0], size: 'M6', threaded: true, depth: defaultLength(), through: false, length: defaultLength() * 1.2, text: 'Text', font: DEFAULT_FONT, height: defaultLength(), distance: defaultLength() / 10, width: defaultLength() * 4, headWidth: METRIC.M6.s, headHeight: METRIC.M6.k, error: '' };
   fontIfReady(DEFAULT_FONT, afterFontLoad);
   if (feature) {
     pl.editing = feature.id;
     pl.face = { frame: feature.frame };
-    const keys = type === 'text' ? ['center', 'text', 'font', 'distance'] : ['center', 'size', 'threaded', 'depth', 'through', 'length'];
+    const keys = type === 'text' ? ['center', 'text', 'font', 'distance'] : ['center', 'size', 'threaded', 'depth', 'through', 'length', 'headWidth', 'headHeight'];
     for (const k of keys) if (feature[k] !== undefined) pl[k] = JSON.parse(JSON.stringify(feature[k]));
+    if (type === 'screw') { // screws made before head sizes were adjustable use the standard head
+      pl.headWidth = feature.headWidth || METRIC[pl.size].s;
+      pl.headHeight = feature.headHeight || METRIC[pl.size].k;
+    }
     if (type === 'text') pl.height = feature.size;
     const m = bodyMeshes.get(feature.id);
     if (m) m.visible = false;
@@ -1054,7 +1058,7 @@ function placeFields() {
   if (pl.type === 'svg') return { type: 'svg', frame: pl.face && pl.face.frame, center: pl.center, width: pl.width };
   if (pl.type === 'text') return { type: 'text', frame: pl.face && pl.face.frame, center: pl.center, text: pl.text, font: pl.font, size: pl.height, distance: pl.distance };
   const m = METRIC[pl.size];
-  return { type: pl.type, frame: pl.face && pl.face.frame, center: pl.center, size: pl.size, diameter: m.d, pitch: m.p, threaded: pl.threaded, depth: pl.depth, through: pl.through, length: pl.length };
+  return { type: pl.type, frame: pl.face && pl.face.frame, center: pl.center, size: pl.size, diameter: m.d, pitch: m.p, threaded: pl.threaded, depth: pl.depth, through: pl.through, length: pl.length, headWidth: pl.headWidth, headHeight: pl.headHeight };
 }
 
 function renderPlaceDialog() {
@@ -1078,7 +1082,9 @@ function renderPlaceDialog() {
        ${hole
     ? `<label>Depth (${unit})</label><input id="p-depth" type="number" step="any" min="0" value="${fmtU(pl.depth)}">
        <label>Through all</label><input id="p-through" type="checkbox"${pl.through ? ' checked' : ''}>`
-    : `<label>Length (${unit})</label><input id="p-len" type="number" step="any" min="0" value="${fmtU(pl.length)}">`}`;
+    : `<label>Length (${unit})</label><input id="p-len" type="number" step="any" min="0" value="${fmtU(pl.length)}">
+       <label>Head width (${unit})</label><input id="p-hw" type="number" step="any" min="0" value="${fmtU(pl.headWidth)}">
+       <label>Head height (${unit})</label><input id="p-hh" type="number" step="any" min="0" value="${fmtU(pl.headHeight)}">`}`;
   d.innerHTML = `
     <h3>${{ hole: 'HOLE', screw: 'SCREW', text: 'TEXT', svg: 'IMPORT SVG' }[pl.type]}${pl.editing ? ' (EDIT)' : ''}</h3>
     <div class="rows">
@@ -1098,12 +1104,22 @@ function renderPlaceDialog() {
     on('#p-height', 'input', (e) => { pl.height = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
     on('#p-dist', 'input', (e) => { pl.distance = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
   } else {
-    on('#p-size', 'change', (e) => { pl.size = e.target.value; updatePlacePreview(); });
+    on('#p-size', 'change', (e) => {
+      pl.size = e.target.value;
+      pl.headWidth = METRIC[pl.size].s; // a new size brings its standard head back
+      pl.headHeight = METRIC[pl.size].k;
+      if (!hole) { $('#p-hw').value = fmtU(pl.headWidth); $('#p-hh').value = fmtU(pl.headHeight); }
+      updatePlacePreview();
+    });
     on('#p-thr', 'change', (e) => { pl.threaded = e.target.checked; updatePlacePreview(); });
     if (hole) {
       on('#p-depth', 'input', (e) => { pl.depth = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
       on('#p-through', 'change', (e) => { pl.through = e.target.checked; updatePlacePreview(); });
-    } else on('#p-len', 'input', (e) => { pl.length = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
+    } else {
+      on('#p-len', 'input', (e) => { pl.length = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
+      on('#p-hw', 'input', (e) => { pl.headWidth = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
+      on('#p-hh', 'input', (e) => { pl.headHeight = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
+    }
   }
   on('#p-x', 'input', (e) => { pl.center[0] = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
   on('#p-y', 'input', (e) => { pl.center[1] = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
@@ -1134,6 +1150,7 @@ function updatePlacePreview() {
       if (cut && !boxes.some((b) => b.intersectsBox(geometry.boundingBox))) pl.error = `The ${pl.type === 'hole' ? 'hole' : 'engraving'} does not touch any body`;
       if (pl.type === 'hole' && !pl.through && !(pl.depth > 0)) pl.error = 'Depth must be greater than zero';
       if (pl.type === 'screw' && !(pl.length > 0)) pl.error = 'Length must be greater than zero';
+      if (pl.type === 'screw' && !(pl.headHeight > 0)) pl.error = 'Head height must be greater than zero';
     } catch (err) {
       pl.error = err.message;
     }
