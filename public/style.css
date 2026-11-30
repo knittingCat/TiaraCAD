@@ -18,6 +18,8 @@ button { font: inherit; color: inherit; cursor: pointer; }
 #appbar button { background: transparent; border: 1px solid transparent; color: #e8ecf1; padding: 4px 10px; border-radius: 3px; }
 #appbar button:hover { background: #4f596a; }
 #appbar button:disabled { opacity: .4; cursor: default; background: transparent; }
+#appbar .unit { display: flex; align-items: center; gap: 6px; color: #e8ecf1; }
+#appbar .unit select { background: #4f596a; color: #fff; border: 1px solid #5b6575; border-radius: 3px; padding: 2px 4px; font: inherit; }
 #appbar .sep { width: 1px; height: 18px; background: #5b6575; margin: 0 6px; }
 
 #toolbar { display: flex; flex-direction: column; background: var(--panel); border-bottom: 1px solid var(--line); }

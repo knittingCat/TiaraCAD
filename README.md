@@ -45,6 +45,9 @@ Click a flat face or an origin plane, type the text, pick a **font** (nine bundl
 ### Project (`P`)
 Copies a sketch onto a face as a **new sketch**. By default it goes on the top face of the object. Choose the source sketch in the list (or click it) and click another flat face to project there instead. The copy is independent of the original.
 
+### Units
+The **Units** menu in the top bar switches between mm, cm, m and in. It changes what you see and type: sketch readouts, typed dimensions, the grid (steps of 0.1 in, 1 cm and so on), and every length in the dialogs. Designs are always stored in millimetres, so switching never changes a model. STEP exports are millimetres. Thread sizes stay metric (M6 is 6 mm). The choice is remembered in the browser.
+
 ### Hide (`H`)
 Hides or shows the selected body or sketch. The eye icons in the browser do the same.
 

@@ -14,6 +14,16 @@ const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
 const fmt = (x) => String(Math.round(x * 1000) / 1000);
 
+// Everything is stored in millimetres. The unit only changes what is shown and what you type.
+const UNITS = { mm: 1, cm: 10, m: 1000, in: 25.4 };
+const UNIT_KEY = 'tiaracad-unit';
+let unit = 'mm';
+try { if (UNITS[localStorage.getItem(UNIT_KEY)]) unit = localStorage.getItem(UNIT_KEY); } catch {}
+const toU = (mm) => mm / UNITS[unit]; // mm -> current unit
+const fromU = (v) => v * UNITS[unit]; // current unit -> mm
+const fmtU = (mm) => String(Math.round(toU(mm) * 1e4) / 1e4);
+const defaultLength = () => fromU({ mm: 10, cm: 1, m: 0.01, in: 0.5 }[unit]); // a sensible starting size
+
 // ======================================================================
 // Scene
 // ======================================================================
@@ -596,7 +606,8 @@ function updateGrid() {
   if (mode !== 'sketch') return;
   const dist = camera.position.distanceTo(controls.target);
   const wpp = (2 * dist * Math.tan((camera.fov * Math.PI) / 360)) / canvas.clientHeight;
-  const minor = Math.max(0.01, Math.pow(10, Math.ceil(Math.log10(wpp * 12))));
+  // grid steps are powers of ten of the current unit (0.1 in, 1 cm, 10 mm ...)
+  const minor = Math.max(0.001, Math.pow(10, Math.ceil(Math.log10((wpp * 12) / UNITS[unit]))) * UNITS[unit]);
   const major = minor * 10;
   const local = toLocal(S.frame, controls.target.toArray());
   const cx = Math.round(local[0] / major) * major, cy = Math.round(local[1] / major) * major;
@@ -622,7 +633,7 @@ function updateGrid() {
     return o;
   };
   gGrid.add(mk(minorSegs, 0xd2d8df), mk(majorSegs, 0xaab3bf));
-  $('#status-msg').textContent = `Grid ${fmt(minor)} mm  |  ${S.name}`;
+  $('#status-msg').textContent = `Grid ${fmtU(minor)} ${unit}  |  ${S.name}`;
 }
 let gridSnap = 1;
 let snapGrid = false; // off: any size; on: snap to the grid lines
@@ -725,7 +736,7 @@ let lastEv = null;
 
 function effectivePoint(p) {
   if (!draw || !typed) return p;
-  const nums = typed.split(',').map((s) => parseFloat(s));
+  const nums = typed.split(',').map((s) => fromU(parseFloat(s))); // typed in the current unit
   const sgn = (v) => (v < 0 ? -1 : 1);
   if (draw.kind === 'rect') {
     const w = Number.isFinite(nums[0]) ? Math.abs(nums[0]) * sgn(p[0] - draw.start[0]) : p[0] - draw.start[0];
@@ -746,7 +757,7 @@ function sketchMove(ev) {
   lastP = snap(hit.local, hit.wpp);
   updateSnapMarker(lastP);
   lastEv = ev;
-  $('#status-pos').textContent = `x ${fmt(lastP[0])}  y ${fmt(lastP[1])} mm`;
+  $('#status-pos').textContent = `x ${fmtU(lastP[0])}  y ${fmtU(lastP[1])} ${unit}`;
   renderDraw();
 }
 
@@ -759,20 +770,20 @@ function renderDraw() {
   const dashed = new THREE.LineDashedMaterial({ color: 0x0b4fd6, dashSize: 1.5, gapSize: 1, depthTest: false });
   const solid = lineMat(0x0b4fd6, { depthTest: false });
   const w = (x, y) => toWorld(f, x, y);
-  const showDim = (text) => showDimAt(typed ? `${typed}| mm   (Enter to place)` : text, ev);
+  const showDim = (text) => showDimAt(typed ? `${typed}| ${unit}   (Enter to place)` : text, ev);
   if (draw.kind === 'line') {
     gDraw.add(lineObject([...w(...draw.start), ...w(...p)], solid));
     const dx = p[0] - draw.start[0], dy = p[1] - draw.start[1];
-    showDim(`${fmt(Math.hypot(dx, dy))} mm  ${fmt((Math.atan2(dy, dx) * 180) / Math.PI)}°`);
+    showDim(`${fmtU(Math.hypot(dx, dy))} ${unit}  ${fmt((Math.atan2(dy, dx) * 180) / Math.PI)}°`);
   } else if (draw.kind === 'rect') {
     const [a, b] = [draw.start, p];
     gDraw.add(lineObject([...w(a[0], a[1]), ...w(b[0], a[1]), ...w(b[0], a[1]), ...w(b[0], b[1]), ...w(b[0], b[1]), ...w(a[0], b[1]), ...w(a[0], b[1]), ...w(a[0], a[1])], solid));
-    showDim(`${fmt(Math.abs(b[0] - a[0]))} × ${fmt(Math.abs(b[1] - a[1]))} mm`);
+    showDim(`${fmtU(Math.abs(b[0] - a[0]))} × ${fmtU(Math.abs(b[1] - a[1]))} ${unit}`);
   } else if (draw.kind === 'circle') {
     const r = Math.hypot(p[0] - draw.start[0], p[1] - draw.start[1]);
     gDraw.add(lineObject(segsFor({ type: 'circle', c: draw.start, r }, f), solid));
     gDraw.add(lineObject([...w(...draw.start), ...w(...p)], dashed, true));
-    showDim(`Ø ${fmt(r * 2)} mm`);
+    showDim(`Ø ${fmtU(r * 2)} ${unit}`);
   }
 }
 
@@ -1001,7 +1012,7 @@ let pl = null; // { type, editing, face: { frame, geometry?, tri? } | null, cent
 
 function openPlace(type, feature) {
   if (mode !== 'idle') return;
-  pl = { type, editing: null, face: null, center: [0, 0], size: 'M6', threaded: true, depth: 10, through: false, length: 12, text: 'Text', font: DEFAULT_FONT, height: 10, distance: 1, error: '' };
+  pl = { type, editing: null, face: null, center: [0, 0], size: 'M6', threaded: true, depth: defaultLength(), through: false, length: defaultLength() * 1.2, text: 'Text', font: DEFAULT_FONT, height: defaultLength(), distance: defaultLength() / 10, error: '' };
   fontIfReady(DEFAULT_FONT, afterFontLoad);
   if (feature) {
     pl.editing = feature.id;
@@ -1040,22 +1051,22 @@ function renderPlaceDialog() {
   const specific = isText
     ? `<label>Text</label><input id="p-text" type="text" value="${esc(pl.text)}">
        <label>Font</label><select id="p-font">${fonts}</select>
-       <label>Height</label><input id="p-height" type="number" step="any" min="0" value="${pl.height}">
-       <label>Distance</label><input id="p-dist" type="number" step="any" value="${pl.distance}">
+       <label>Height (${unit})</label><input id="p-height" type="number" step="any" min="0" value="${fmtU(pl.height)}">
+       <label>Distance (${unit})</label><input id="p-dist" type="number" step="any" value="${fmtU(pl.distance)}">
        <label>Operation</label><span class="val" id="p-opname"></span>`
     : `<label>Size</label><select id="p-size">${sizes}</select>
        <label>Threaded</label><input id="p-thr" type="checkbox"${pl.threaded ? ' checked' : ''}>
        ${hole
-    ? `<label>Depth</label><input id="p-depth" type="number" step="any" min="0" value="${pl.depth}">
+    ? `<label>Depth (${unit})</label><input id="p-depth" type="number" step="any" min="0" value="${fmtU(pl.depth)}">
        <label>Through all</label><input id="p-through" type="checkbox"${pl.through ? ' checked' : ''}>`
-    : `<label>Length</label><input id="p-len" type="number" step="any" min="0" value="${pl.length}">`}`;
+    : `<label>Length (${unit})</label><input id="p-len" type="number" step="any" min="0" value="${fmtU(pl.length)}">`}`;
   d.innerHTML = `
     <h3>${{ hole: 'HOLE', screw: 'SCREW', text: 'TEXT' }[pl.type]}${pl.editing ? ' (EDIT)' : ''}</h3>
     <div class="rows">
       <label>Face</label><span class="val" id="p-face"></span>
       ${specific}
-      <label>Position X</label><input id="p-x" type="number" step="any" value="${fmt(pl.center[0])}">
-      <label>Position Y</label><input id="p-y" type="number" step="any" value="${fmt(pl.center[1])}">
+      <label>Position X (${unit})</label><input id="p-x" type="number" step="any" value="${fmtU(pl.center[0])}">
+      <label>Position Y (${unit})</label><input id="p-y" type="number" step="any" value="${fmtU(pl.center[1])}">
       <div class="err" id="p-err"></div>
     </div>
     <div class="actions"><button id="p-cancel">Cancel</button><button id="p-ok" class="ok">OK</button></div>`;
@@ -1063,18 +1074,18 @@ function renderPlaceDialog() {
   if (isText) {
     on('#p-text', 'input', (e) => { pl.text = e.target.value; updatePlacePreview(); });
     on('#p-font', 'change', (e) => { pl.font = e.target.value; updatePlacePreview(); });
-    on('#p-height', 'input', (e) => { pl.height = parseFloat(e.target.value) || 0; updatePlacePreview(); });
-    on('#p-dist', 'input', (e) => { pl.distance = parseFloat(e.target.value) || 0; updatePlacePreview(); });
+    on('#p-height', 'input', (e) => { pl.height = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
+    on('#p-dist', 'input', (e) => { pl.distance = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
   } else {
     on('#p-size', 'change', (e) => { pl.size = e.target.value; updatePlacePreview(); });
     on('#p-thr', 'change', (e) => { pl.threaded = e.target.checked; updatePlacePreview(); });
     if (hole) {
-      on('#p-depth', 'input', (e) => { pl.depth = parseFloat(e.target.value) || 0; updatePlacePreview(); });
+      on('#p-depth', 'input', (e) => { pl.depth = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
       on('#p-through', 'change', (e) => { pl.through = e.target.checked; updatePlacePreview(); });
-    } else on('#p-len', 'input', (e) => { pl.length = parseFloat(e.target.value) || 0; updatePlacePreview(); });
+    } else on('#p-len', 'input', (e) => { pl.length = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
   }
-  on('#p-x', 'input', (e) => { pl.center[0] = parseFloat(e.target.value) || 0; updatePlacePreview(); });
-  on('#p-y', 'input', (e) => { pl.center[1] = parseFloat(e.target.value) || 0; updatePlacePreview(); });
+  on('#p-x', 'input', (e) => { pl.center[0] = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
+  on('#p-y', 'input', (e) => { pl.center[1] = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
   $('#p-cancel').onclick = cancelPlace;
   $('#p-ok').onclick = applyPlace;
   d.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyPlace(); } }));
@@ -1128,8 +1139,8 @@ function placeClick(ev) {
     pl.face = { frame, geometry: hit.object.geometry, tri: hit.faceIndex };
   }
   pl.center = toLocal(frame, hit.point.toArray()).map((v) => Math.round(v * 100) / 100);
-  $('#p-x').value = fmt(pl.center[0]);
-  $('#p-y').value = fmt(pl.center[1]);
+  $('#p-x').value = fmtU(pl.center[0]);
+  $('#p-y').value = fmtU(pl.center[1]);
   updatePlacePreview();
 }
 
@@ -1185,7 +1196,7 @@ const cutPreviewMat = new THREE.MeshStandardMaterial({ color: 0xe5484d, transpar
 function openOp(type, feature) {
   if (mode !== 'idle') return;
   const fieldsOf = (src) => (type === 'extrude' ? { distance: src.distance, symmetric: src.symmetric } : type === 'loft' ? { op: src.op } : { angle: src.angle, axis: src.axis });
-  op = { type, sel: [], editing: null, error: '', ...fieldsOf({ distance: 10, symmetric: false, op: 'fill', angle: 360, axis: { kind: 'y' } }) };
+  op = { type, sel: [], editing: null, error: '', ...fieldsOf({ distance: defaultLength(), symmetric: false, op: 'fill', angle: 360, axis: { kind: 'y' } }) };
   if (feature) {
     op.editing = feature.id;
     op.sel = feature.profiles.map((r) => ({ s: r.s, p: r.p.slice() }));
@@ -1240,7 +1251,7 @@ function renderDialog() {
   const title = { extrude: 'EXTRUDE', revolve: 'REVOLVE', loft: 'FILL DIFFERENCE' }[op.type];
   const fields = { // functions, so only the active tool's fields are built
     extrude: () => `
-      <label>Distance</label><input id="d-dist" type="number" step="any" value="${op.distance}">
+      <label>Distance (${unit})</label><input id="d-dist" type="number" step="any" value="${fmtU(op.distance)}">
       <label>Direction</label>
       <select id="d-dir"><option value="one"${op.symmetric ? '' : ' selected'}>One side</option><option value="sym"${op.symmetric ? ' selected' : ''}>Symmetric</option></select>
       <label>Operation</label><span class="val" id="d-opname">New Body</span>`,
@@ -1261,7 +1272,7 @@ function renderDialog() {
     </div>
     <div class="actions"><button id="d-cancel">Cancel</button><button id="d-ok" class="ok">OK</button></div>`;
   if (op.type === 'extrude') {
-    $('#d-dist').addEventListener('input', (e) => { op.distance = parseFloat(e.target.value) || 0; updatePreview(); });
+    $('#d-dist').addEventListener('input', (e) => { op.distance = fromU(parseFloat(e.target.value) || 0); updatePreview(); });
     $('#d-dir').addEventListener('change', (e) => { op.symmetric = e.target.value === 'sym'; updatePreview(); });
   } else if (op.type === 'revolve') {
     $('#d-angle').addEventListener('input', (e) => { op.angle = parseFloat(e.target.value) || 0; updatePreview(); });
@@ -1563,6 +1574,16 @@ $('#s-construction').onclick = toggleConstruction;
 $('#s-delete').onclick = deleteSelectedEntities;
 $('#s-snap').onclick = toggleSnap;
 $('#s-finish').onclick = finishSketch;
+$('#unit').value = unit;
+$('#unit').addEventListener('change', (e) => {
+  unit = e.target.value;
+  try { localStorage.setItem(UNIT_KEY, unit); } catch {}
+  gridKey = '';
+  if (mode === 'op') { renderDialog(); updatePreview(); }
+  else if (mode === 'place') { renderPlaceDialog(); updatePlacePreview(); }
+  flash(`Units: ${unit}`);
+  e.target.blur();
+});
 $('#btn-undo').onclick = undo;
 $('#btn-redo').onclick = redo;
 document.querySelectorAll('#viewctl [data-view]').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
