@@ -4,11 +4,19 @@ A friendly browser-based 3D design studio inspired by Tinkercad. Start with shap
 
 ## Run
 
+Install Node.js (which includes npm), then open Terminal and run these commands to download TiaraCAD and start it:
+
 ```sh
-node server.js
+git clone https://github.com/knittingCat/TiaraCAD.git
+cd TiaraCAD
+npm start
 ```
 
-No runtime npm dependencies. The server starts on port 4200 or the next free port. `NO_OPEN=1` skips opening the browser; `PORT=4300` selects a starting port.
+If you already have the repository, open Terminal in its folder and run `npm start`.
+
+The server opens TiaraCAD in your browser at [http://localhost:4200](http://localhost:4200). If port 4200 is busy, it uses the next free port; open the address printed in Terminal. Keep Terminal running while using TiaraCAD, and press **Control+C** to stop the server.
+
+No `npm install` is needed to run the app; there are no runtime npm dependencies. You can also start it with `node server.js`. `NO_OPEN=1 npm start` skips opening the browser; `PORT=4300 npm start` selects a starting port on macOS/Linux.
 
 The existing `tlib install knittingCat/TiaraCAD`, `tiaracad`, and `tiaracad-stop` launchers continue to work.
 
@@ -28,7 +36,7 @@ The existing `tlib install knittingCat/TiaraCAD`, `tiaracad`, and `tiaracad-stop
 - **Threaded holes and screws:** click a flat face to place the tool at its geometric center, oriented perpendicular to the face. Position fields remain available for deliberate offsets.
 - **Ruler and notes:** place a ruler to read the selection's coordinates, or add notes to the workplane. Both are saved with your design. Click a note to edit it; clear its text to remove it.
 - **Cruise:** select shapes and press C, then drag the white grip onto another surface. The preview follows flat, angled, or curved surfaces; release to commit, or Escape to cancel. Shift places below the surface. Choose Shape, Workplane, or a Custom source face as the reference plane. This follows the Cruise interaction described in [Autodesk’s getting started guide](https://images.tinkercad.com/jl5ii4oqrdmc/4nMtGEJi53o3n7V2KJKG7a/0b1818fdecff4868bebc74ebeaf925cf/Tinkercad_Getting_Started_Guide_printable.pdf).
-- **Toolbar:** labeled tool groups wrap instead of squeezing labels. Import and Export menus list file formats. Workplane settings keeps display units and snap spacing together. View buttons have icons and visible labels.
+- **Toolbar:** a compact, single-row icon toolbar keeps the workplane spacious. Hover or keyboard-focus a tool to see its name; narrow windows scroll the row horizontally. Import and Export menus list file formats. Workplane settings keeps display units and snap spacing together. View buttons have icons and visible labels.
 - **Save status:** edits save automatically to the device and, when signed in, Firebase. Click the status for the specific cloud error, retry, or a downloadable backup. Transient connection failures retry automatically. Oversized preview images are omitted from cloud documents.
 
 The Fusion-style object browser and timeline are removed from the main interface. Sketch, extrusion, revolve, loft, text, fastener, and projection tools are available under **More tools**. Existing `.tiara` files and STEP imports remain supported. STEP and STL exports skip hidden shapes and hole cutters.

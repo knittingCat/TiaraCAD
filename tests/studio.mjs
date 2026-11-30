@@ -665,3 +665,40 @@ assert.equal(document.querySelectorAll("#export-menu button").length, 3);
 console.log(
   "PASS helpers have icons and labels, file actions are organized, and units and snap share Workplane settings",
 );
+
+const toolbarStyle = document.createElement("style");
+toolbarStyle.textContent = await readFile("public/studio.css", "utf8");
+document.head.append(toolbarStyle);
+const compactToolbar = document.querySelector("#shape-toolbar"),
+  compactButton = document.querySelector("#pivot-tool");
+assert.equal(window.getComputedStyle(compactToolbar).height, "48px");
+assert.equal(window.getComputedStyle(compactToolbar).flexWrap, "nowrap");
+assert.equal(window.getComputedStyle(compactButton).height, "36px");
+assert.equal(window.getComputedStyle(compactButton).width, "36px");
+assert.equal(
+  window.getComputedStyle(compactButton.querySelector("span")).display,
+  "none",
+);
+compactButton.dispatchEvent(
+  new window.FocusEvent("focusin", { bubbles: true }),
+);
+const tooltip = document.querySelector("#tool-tooltip");
+assert.equal(tooltip.hidden, false);
+assert.match(tooltip.textContent, /Rotate around object/);
+assert.equal(compactButton.getAttribute("aria-describedby"), tooltip.id);
+compactButton.dispatchEvent(
+  new window.FocusEvent("focusout", { bubbles: true }),
+);
+assert.equal(tooltip.hidden, true);
+const fileMenu = document.querySelector("#export-menu");
+fileMenu.open = true;
+fileMenu.dispatchEvent(new window.Event("toggle"));
+assert.equal(
+  window.getComputedStyle(fileMenu.querySelector(".file-menu-items")).position,
+  "fixed",
+);
+compactToolbar.dispatchEvent(new window.Event("scroll"));
+assert.equal(fileMenu.open, false);
+console.log(
+  "PASS toolbar stays one 48px row with 36px controls, focus reveals tool names, and file menus escape the scroll area",
+);
