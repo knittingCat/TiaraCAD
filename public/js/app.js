@@ -361,6 +361,7 @@ function setMode(m) {
   exBtn.classList.toggle('active', m === 'op' && op.type === 'extrude');
   revBtn.classList.toggle('active', m === 'op' && op.type === 'revolve');
   planeMeshes.forEach((p) => (p.visible = m === 'pickPlane'));
+  snapMarker.visible = false;
   ground.visible = m !== 'sketch';
   gGrid.visible = m === 'sketch';
   setNavigation();
@@ -531,9 +532,42 @@ function snap(local, wpp) {
   for (const e of S.entities) {
     if (e.type === 'line') { consider(e.a); consider(e.b); } else consider(e.c);
   }
-  if (best) return best.slice();
-  if (!snapGrid) return local.slice();
-  return [Math.round(local[0] / gridSnap) * gridSnap, Math.round(local[1] / gridSnap) * gridSnap];
+  snapHit = false;
+  if (best) { snapHit = true; return best.slice(); }
+  const v = [Math.round(local[0] / gridSnap) * gridSnap, Math.round(local[1] / gridSnap) * gridSnap];
+  // near a grid vertex: snap onto it (always, when grid snap is on)
+  if (snapGrid || Math.hypot(v[0] - local[0], v[1] - local[1]) < tol * 0.8) { snapHit = true; return v; }
+  return local.slice();
+}
+
+// green dot shown when the cursor is on a grid vertex or an existing point
+let snapHit = false;
+const dotCanvas = document.createElement('canvas');
+dotCanvas.width = dotCanvas.height = 32;
+{
+  const c = dotCanvas.getContext('2d');
+  c.fillStyle = '#16a34a';
+  c.strokeStyle = '#ffffff';
+  c.lineWidth = 3;
+  c.beginPath();
+  c.arc(16, 16, 11, 0, Math.PI * 2);
+  c.fill();
+  c.stroke();
+}
+const snapMarker = new THREE.Points(
+  new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute([0, 0, 0], 3)),
+  new THREE.PointsMaterial({ map: new THREE.CanvasTexture(dotCanvas), size: 12, sizeAttenuation: false, transparent: true, alphaTest: 0.3, depthTest: false }),
+);
+snapMarker.renderOrder = 10;
+snapMarker.visible = false;
+snapMarker.frustumCulled = false;
+scene.add(snapMarker);
+
+function updateSnapMarker(p) {
+  snapMarker.visible = mode === 'sketch' && snapHit && tool !== 'select';
+  if (snapMarker.visible) {
+    snapMarker.position.set(...toWorld(S.frame, p[0], p[1]));
+  }
 }
 
 function pickEntity(sk, local, wpp) {
@@ -583,6 +617,7 @@ function sketchMove(ev) {
   const hit = planePoint(ev, S.frame);
   if (!hit) return;
   lastP = snap(hit.local, hit.wpp);
+  updateSnapMarker(lastP);
   lastEv = ev;
   $('#status-pos').textContent = `x ${fmt(lastP[0])}  y ${fmt(lastP[1])} mm`;
   renderDraw();
@@ -1028,7 +1063,7 @@ canvas.addEventListener('pointermove', (ev) => {
   else if (mode === 'pickPlane') pickPlaneHover(ev);
   else if (mode === 'op') opHover(ev);
 });
-canvas.addEventListener('pointerleave', hideDim);
+canvas.addEventListener('pointerleave', () => { hideDim(); snapMarker.visible = false; });
 
 $('#t-sketch').onclick = () => (mode === 'pickPlane' ? (hoverClear(), setMode('idle')) : enterPickPlane());
 $('#t-extrude').onclick = () => openOp('extrude');
