@@ -1166,7 +1166,7 @@ function applyOp() {
   } else {
     doc.counters[op.type] = (doc.counters[op.type] || 0) + 1;
     const n = doc.counters[op.type];
-    f = { id: newId(), name: { extrude: 'Extrude', revolve: 'Revolve', loft: 'Loft' }[op.type] + n, type: op.type, profiles: op.sel, hidden: false, ...fields };
+    f = { id: newId(), name: { extrude: 'Extrude', revolve: 'Revolve', loft: 'Fill Difference' }[op.type] + n, type: op.type, profiles: op.sel, hidden: false, ...fields };
     doc.features.push(f);
     doc.timeline.push({ kind: 'feature', id: f.id });
     for (const r of op.sel) {
@@ -1185,7 +1185,7 @@ function applyOp() {
 function renderDialog() {
   const d = $('#dialog');
   d.hidden = false;
-  const title = { extrude: 'EXTRUDE', revolve: 'REVOLVE', loft: 'LOFT' }[op.type];
+  const title = { extrude: 'EXTRUDE', revolve: 'REVOLVE', loft: 'FILL DIFFERENCE' }[op.type];
   const fields = {
     extrude: `
       <label>Distance</label><input id="d-dist" type="number" step="any" value="${op.distance}">

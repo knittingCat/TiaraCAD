@@ -33,8 +33,8 @@ Click one or more profiles, set a distance and a direction (one side or symmetri
 ### Revolve
 Click a profile, pick the **X, Y or Z axis** and set the angle. The axis has to lie in the sketch's plane, so use a sketch on an origin plane that contains it (Front has X and Y, Top has X and Z, Right has Y and Z). The profile must stay on one side of the axis.
 
-### Loft (`L`)
-Click two profiles from two sketches (on different planes). **Fill** makes a new body between them; **Difference** cuts that shape out of existing bodies. Profiles with the same number of points are matched point to point (circle to circle, rectangle to rectangle); otherwise both are resampled, so a rectangle lofted to a circle comes out with rounded corners. Profiles with holes are not supported yet.
+### Fill Difference (`L`)
+A loft between two profiles. Click two profiles from two sketches (on different planes). **Fill** makes a new body between them; **Difference** cuts that shape out of existing bodies. Profiles with the same number of points are matched point to point (circle to circle, rectangle to rectangle); otherwise both are resampled, so a rectangle lofted to a circle comes out with rounded corners. Profiles with holes are not supported yet.
 
 ### Hole (`O`) and Screw
 Click a flat face, pick an ISO metric size (M2 to M12), and adjust depth or position. **Hole** cuts a hole, optionally **threaded** (a real modelled helical thread) and optionally through all. **Screw** adds a hex-head screw, threaded or plain, standing on the face with the shank going into the part. Both can be edited by double-clicking them.
@@ -73,7 +73,7 @@ info.xml, bin/       tlib packaging
 
 ## Known limits
 
-- Cut (negative extrude, hole, loft Difference) is the only boolean: no Join or Intersect, and revolve always makes a new body.
+- Cut (negative extrude, hole, Fill Difference set to Difference) is the only boolean: no Join or Intersect, and revolve always makes a new body.
 - Threaded holes and screws have many small facets, so they make files and STEP exports large.
 - No dimensions or constraints, no arcs, no trim.
 - Outlines near a cut hole can show a few stray lines. The geometry itself is correct.
