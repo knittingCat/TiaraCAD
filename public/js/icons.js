@@ -1,4 +1,6 @@
 const paths = {
+  "trailing-group-tool":
+    '<rect x="2" y="6" width="9" height="12" rx="2"/><rect x="15" y="9" width="7" height="7" rx="1"/><path d="M11 12h6m-3-3 3 3-3 3M5 3h14" stroke-dasharray="2 2"/>',
   "pivot-tool":
     '<circle cx="12" cy="13" r="3"/><path d="M12 5V2m0 22v-3M4 13H1m22 0h-3M6 5a10 10 0 0 1 15 6m0-6v6h-6"/>',
   "mirror-shapes":

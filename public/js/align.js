@@ -113,7 +113,7 @@ export function mountAlign(api) {
     for (const { f, m, delta } of deltas(axis, anchor)) {
       if (f.locked || delta.lengthSq() < 1e-12) continue;
       const ghost = new THREE.Mesh(
-        m.geometry.clone(),
+        (api.previewMesh?.(f.id) || m).geometry.clone(),
         new THREE.MeshBasicMaterial({
           color: 0xf5a044,
           transparent: true,
@@ -124,7 +124,7 @@ export function mountAlign(api) {
       ghost.position.copy(delta);
       ghost.add(
         new THREE.LineSegments(
-          new THREE.EdgesGeometry(m.geometry),
+          new THREE.EdgesGeometry((api.previewMesh?.(f.id) || m).geometry),
           new THREE.LineBasicMaterial({
             color: 0xd48126,
             transparent: true,

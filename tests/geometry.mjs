@@ -8,6 +8,8 @@ const cache = new Map();
 const context = vm.createContext({
   DOMParser: new JSDOM().window.DOMParser,
   console,
+  TextDecoder,
+  TextEncoder,
   Float32Array,
   Float64Array,
   Uint8Array,
@@ -179,4 +181,110 @@ assert.ok(
 );
 console.log(
   "PASS geometric face center is independent of unequal triangle tessellation",
+);
+
+const sharpBox = shapeGeometry({ type: "shape", shape: "Box" });
+const roundedBox = shapeGeometry({
+  type: "shape",
+  shape: "Box",
+  params: { radius: 3, steps: 8 },
+});
+assert.ok(volume(roundedBox) < volume(sharpBox));
+for (const axis of ["x", "y", "z"])
+  assert.ok(
+    Math.abs(roundedBox.boundingBox.getSize(new three.Vector3())[axis] - 20) <
+      1e-5,
+  );
+const rough = shapeGeometry({
+    type: "shape",
+    shape: "Cylinder",
+    params: { steps: 6 },
+  }),
+  smooth = shapeGeometry({
+    type: "shape",
+    shape: "Cylinder",
+    params: { steps: 48 },
+  });
+assert.ok(smooth.attributes.position.count > rough.attributes.position.count);
+assert.ok(volume(smooth) > volume(rough));
+assert.ok(
+  volume(shapeGeometry({ type: "shape", shape: "Tube" })) <
+    volume(shapeGeometry({ type: "shape", shape: "Cylinder" })),
+);
+console.log(
+  "PASS radius rounds box geometry without changing bounds, steps changes actual mesh detail, and Tube has a bore",
+);
+
+const stlModule = await moduleAt(root + "/js/stl-import.js");
+await stlModule.link(link);
+await stlModule.evaluate();
+const { stlGeometry } = stlModule.namespace;
+// Use one closed tetrahedron in both encodings, including a deceptive binary "solid" header.
+const triangles = [
+  [
+    [0, 0, 0],
+    [0, 10, 0],
+    [10, 0, 0],
+  ],
+  [
+    [0, 0, 0],
+    [10, 0, 0],
+    [0, 0, 10],
+  ],
+  [
+    [0, 0, 0],
+    [0, 0, 10],
+    [0, 10, 0],
+  ],
+  [
+    [10, 0, 0],
+    [0, 10, 0],
+    [0, 0, 10],
+  ],
+];
+const asciiSTL =
+  "solid tetra\n" +
+  triangles
+    .map(
+      (t) =>
+        "facet normal 0 0 0\nouter loop\n" +
+        t.map((v) => "vertex " + v.join(" ")).join("\n") +
+        "\nendloop\nendfacet\n",
+    )
+    .join("") +
+  "endsolid tetra\n";
+const binarySTL = new ArrayBuffer(84 + 50 * triangles.length),
+  viewSTL = new DataView(binarySTL);
+new Uint8Array(binarySTL).set(new TextEncoder().encode("solid binary tetra"));
+viewSTL.setUint32(80, triangles.length, true);
+triangles.forEach((t, i) =>
+  t.forEach((v, j) =>
+    v.forEach((n, k) =>
+      viewSTL.setFloat32(84 + i * 50 + 12 + j * 12 + k * 4, n, true),
+    ),
+  ),
+);
+for (const data of [new TextEncoder().encode(asciiSTL).buffer, binarySTL]) {
+  const mesh = stlGeometry(data);
+  assert.equal(mesh.attributes.position.count, 12);
+  assert.ok(Math.abs(volume(mesh) - 1000 / 6) < 1e-4);
+  assert.equal(mesh.boundingBox.max.y, 10);
+  assert.equal(mesh.boundingBox.min.z, -10);
+  assert.ok(mesh.attributes.normal.array.every(Number.isFinite));
+}
+assert.throws(() => stlGeometry(new ArrayBuffer(20)), /incomplete/);
+assert.throws(
+  () =>
+    stlGeometry(
+      new TextEncoder().encode(
+        "solid empty\n" + " ".repeat(100) + "endsolid empty",
+      ).buffer,
+    ),
+  /no valid triangles/,
+);
+const truncated = new ArrayBuffer(84);
+new DataView(truncated).setUint32(80, 100000000, true);
+assert.throws(() => stlGeometry(truncated), /truncated/);
+console.log(
+  "PASS ASCII and binary STL (including solid-prefixed binary), Z-up conversion, normals, volume, and malformed-file validation",
 );

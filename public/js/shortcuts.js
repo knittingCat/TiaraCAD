@@ -400,7 +400,7 @@ export function mountShortcuts(api) {
       const position = box
         ? box.min.clone().sub(new THREE.Vector3(...doc.ruler))
         : new THREE.Vector3();
-      ruler.textContent = `Ruler · X ${position.x.toFixed(1)} · Y ${position.z.toFixed(1)} · Z ${position.y.toFixed(1)} mm ×`;
+      ruler.textContent = `Ruler · X ${position.x.toFixed(5)} · Y ${position.z.toFixed(5)} · Z ${position.y.toFixed(5)} mm ×`;
       ruler.onclick = () => {
         delete doc.ruler;
         api.finish();
