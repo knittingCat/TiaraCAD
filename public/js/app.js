@@ -181,17 +181,6 @@ function resolveProfiles(f) {
 // Revolve axes: the world X, Y or Z axis, a line through the middle of the first profile along its width or height
 // ('u' / 'v'), or the axis of a screw. An axis must be parallel to the profile (it may sit off its plane).
 const WORLD_AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
-function axisFor(sk, ax) {
-  if (ax.kind === 'u' || ax.kind === 'v') return {a:[0,0], d:ax.kind === 'u' ? [1,0] : [0,1]};
-  const dir = WORLD_AXES[ax.kind] || WORLD_AXES.y;
-  const f = sk.frame;
-  const dot = (a) => a[0] * dir[0] + a[1] * dir[1] + a[2] * dir[2];
-  if (Math.abs(dot(f.n)) > 1e-6 || Math.hypot(...f.o) > 1e-6) {
-    throw new Error(`The ${ax.kind.toUpperCase()} axis is not in this sketch's plane. Use a sketch on an origin plane that contains it.`);
-  }
-  return { a: [0, 0], d: [dot(f.u), dot(f.v)] };
-}
-const validAxes = (sk) => ['v', 'u', 'y', 'x', 'z'].filter((k) => { try { axisFor(sk, { kind: k }); return true; } catch { return false; } });
 function axisFor(items, ax) {
   const f = items[0].frame;
   if (WORLD_AXES[ax.kind]) return { point: [0, 0, 0], dir: WORLD_AXES[ax.kind] };
@@ -1792,8 +1781,7 @@ function updatePreview() {
   }
   if (op.sel.length + op.faces.length && !(op.type === 'loft' && op.sel.length !== 2)) {
     try {
-      const f = { matrix: op.editing ? featureById(op.editing)?.matrix : undefined, type: op.type, profiles: op.sel, distance: op.distance, symmetric: op.symmetric, angle: op.angle, axis: op.axis, op: op.op };
-      const f = { type: op.type, profiles: op.sel, faces: op.faces, distance: op.distance, symmetric: op.symmetric, angle: op.angle, axis: op.axis, op: op.op };
+      const f = { matrix: op.editing ? featureById(op.editing)?.matrix : undefined, type: op.type, profiles: op.sel, faces: op.faces, distance: op.distance, symmetric: op.symmetric, angle: op.angle, axis: op.axis, op: op.op };
       const geometry = featureGeometry(f);
       const cut = isCut(f);
       gTemp.add(new THREE.Mesh(geometry, cut ? cutPreviewMat : previewMat));

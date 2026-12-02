@@ -114,6 +114,9 @@ body[data-ui="cad"] #shape-toolbar #delete-shapes,
 body[data-ui="cad"] #shape-toolbar #workplane-tool,
 body[data-ui="cad"] #shape-toolbar #reset-workplane { display: none !important; }
 
+/* CAD editor: keep its own toolbar (the Shapes layout hides it) */
+body[data-ui="cad"] #toolbar:not([hidden]) { display: flex !important; }
+
 /* CAD editor: no Shapes-editor panel or on-shape handles */
 body[data-ui="cad"] #shape-inspector,
 body[data-ui="cad"] #shape-handles { display: none !important; }
