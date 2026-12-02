@@ -1358,13 +1358,33 @@ function renderMoveDialog() {
       <label>X, right (${unit})</label><input id="m-x" type="number" step="any" value="${fmtU(mv.offset[0])}">
       <label>Y, up (${unit})</label><input id="m-y" type="number" step="any" value="${fmtU(mv.offset[1])}">
       <label>Z, toward you (${unit})</label><input id="m-z" type="number" step="any" value="${fmtU(mv.offset[2])}">
+      <label>Workplane</label><button id="m-bring" title="Slide the bodies along the workplane's up direction until their lowest point rests on it">Bring to workplane</button>
       <div class="err" id="m-err"></div>
     </div>
     <div class="actions"><button id="m-cancel">Cancel</button><button id="m-ok" class="ok">OK</button></div>`;
   ['x', 'y', 'z'].forEach((k, i) => $('#m-' + k).addEventListener('input', (e) => { mv.offset[i] = fromU(parseFloat(e.target.value) || 0); updateMovePreview(); }));
+  $('#m-bring').onclick = bringToWorkplane;
   $('#m-cancel').onclick = cancelMove;
   $('#m-ok').onclick = applyMove;
   d.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyMove(); } }));
+}
+
+// Sets the offset so the selected bodies' lowest point (along the workplane normal) lands on the workplane.
+function bringToWorkplane() {
+  const wp = doc.workplane || frameFromNormal([0, 1, 0]);
+  const n = wp.n, o = wp.o || [0, 0, 0];
+  let low = Infinity;
+  for (const id of mv.sel) {
+    const mesh = bodyMeshes.get(id);
+    const pos = mesh && mesh.geometry.getAttribute('position');
+    if (!pos) continue;
+    for (let i = 0; i < pos.count; i++) low = Math.min(low, pos.getX(i) * n[0] + pos.getY(i) * n[1] + pos.getZ(i) * n[2]);
+  }
+  if (!isFinite(low)) return;
+  const d = n[0] * o[0] + n[1] * o[1] + n[2] * o[2] - low;
+  mv.offset = [n[0] * d, n[1] * d, n[2] * d].map((v) => (Math.abs(v) < 1e-9 ? 0 : v));
+  renderMoveDialog();
+  updateMovePreview();
 }
 
 function updateMovePreview() {

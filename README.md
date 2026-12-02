@@ -123,7 +123,7 @@ Click Import SVG, choose an `.svg` file, then click a flat face or an origin pla
 Copies a sketch onto a face as a **new sketch**. By default it goes on the top face of the object. Choose the source sketch in the list (or click it, or click its name in the browser) and click another flat face to project there instead. The copy is independent of the original.
 
 ### Move (`M`)
-Moves bodies. Select them first (click, or drag a box), then press `M` or click Move; or start Move and click the bodies or their names (Shift-click adds more). Type how far to move along X (right), Y (up) and Z (toward you), in the current units. The moved bodies preview in blue. Move is a timeline feature: double-click it to change the offset, delete it to put the bodies back. Sketches stay where they are; only bodies move.
+Moves bodies. Select them first (click, or drag a box), then press `M` or click Move; or start Move and click the bodies or their names (Shift-click adds more). Type how far to move along X (right), Y (up) and Z (toward you), in the current units. **Bring to workplane** sets the offset so the selected bodies' lowest point (along the workplane's up direction) rests on the workplane; you can still adjust the numbers after. The moved bodies preview in blue. Move is a timeline feature: double-click it to change the offset, delete it to put the bodies back. Sketches stay where they are; only bodies move.
 
 ### Hide (`H`)
 Hides or shows the selected body or sketch. The eye icons in the browser do the same.
