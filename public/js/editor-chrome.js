@@ -54,7 +54,7 @@ export function mountEditorChrome() {
     return detail;
   }
   const imports = menu("import-menu", "Import", [
-    ["btn-open", "Tiara / STEP design"],
+    ["btn-open", "Tiara / STEP / STL design"],
     ["import-svg", "SVG shape"],
   ]);
   const exports = menu("export-menu", "Export", [
@@ -72,6 +72,7 @@ export function mountEditorChrome() {
         "align-shapes",
         "mirror-shapes",
         "pivot-tool",
+        "trailing-group-tool",
       ],
     ],
     [

@@ -8,12 +8,13 @@ import {
 } from './geometry.js';
 import { METRIC, holeTool, screwGeometry } from './fasteners.js';
 import { FONTS, DEFAULT_FONT, fontIfReady, textProfiles } from './text.js';
+import { stlGeometry } from './stl-import.js';
 import { buildStep } from './step.js';
 import { shapeGeometry, mountStudio } from './studio.js';
 
 const $ = (s) => document.querySelector(s);
 const esc = (s) => String(s).replace(/[&<>"]/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[c]));
-const fmt = (x) => String(Math.round(x * 1000) / 1000);
+const fmt = (x) => String(Math.round(x * 100000) / 100000);
 
 // Everything is stored in millimetres. The unit only changes what is shown and what you type.
 const UNITS = { mm: 1, cm: 10, m: 1000, in: 25.4 };
@@ -22,7 +23,7 @@ let unit = 'mm';
 try { if (UNITS[localStorage.getItem(UNIT_KEY)]) unit = localStorage.getItem(UNIT_KEY); } catch {}
 const toU = (mm) => mm / UNITS[unit]; // mm -> current unit
 const fromU = (v) => v * UNITS[unit]; // current unit -> mm
-const fmtU = (mm) => String(Math.round(toU(mm) * 1e4) / 1e4);
+const fmtU = (mm) => String(Math.round(toU(mm) * 1e5) / 1e5);
 const defaultLength = () => fromU({ mm: 10, cm: 1, m: 0.01, in: 0.5 }[unit]); // a sensible starting size
 
 // ======================================================================
@@ -1814,6 +1815,18 @@ async function importStep(file) {
   flash(`Imported ${nodes.length} ${nodes.length === 1 ? 'body' : 'bodies'} from ${file.name}`);
 }
 
+async function importSTL(file) {
+  flash('Reading STL file...');
+  const geometry=stlGeometry(await file.arrayBuffer());
+  const dataId=newId();
+  imports.set(dataId,{pos:geometry.attributes.position.array.slice(),nor:geometry.attributes.normal.array.slice()});
+  geometry.dispose();
+  const f={id:newId(),name:file.name.replace(/\.stl$/i,''),type:'import',dataId,profiles:[],hidden:false};
+  doc.features.push(f);doc.timeline.push({kind:'feature',id:f.id});
+  selFeatures.clear();selected={kind:'feature',id:f.id};commit();setView('home');
+  flash(`Imported ${file.name}`);
+}
+
 function exportSTL() {
   const tris = [];
   for (const mesh of bodyMeshes.values()) {
@@ -1848,6 +1861,10 @@ $('#file-open').onchange = async (ev) => {
   ev.target.value = '';
   if (!file) return;
   if (mode !== 'idle') { alert('Finish the current command first.'); return; }
+  if (/\.stl$/i.test(file.name)) {
+    try {await importSTL(file);}catch(err){alert('Could not import STL file: '+err.message);flash('Ready');}
+    return;
+  }
   if (/\.(step|stp)$/i.test(file.name)) {
     try { await importStep(file); } catch (err) { alert('Could not import STEP file: ' + err.message); flash('Ready'); }
     return;
@@ -2035,6 +2052,7 @@ window.tiara = {
 };
 
 mountStudio({ THREE, scene, camera, controls, canvas, ground, raycaster,
+  featureGeometry,
   editFeature: id => editItem('feature', id),
   getDoc: () => doc, getMeshes: () => bodyMeshes, getMode: () => mode,
   ids: () => selFeatures.size ? [...selFeatures] : selected?.kind === 'feature' ? [selected.id] : [],

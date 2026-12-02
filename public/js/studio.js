@@ -20,6 +20,7 @@ import { svgGeometry } from "./svg-import.js";
 import { mountCruise } from "./cruise.js";
 import { mountEditorChrome } from "./editor-chrome.js";
 import { decorateTools } from "./icons.js";
+import { mountTrailingGroup } from "./trailing-group.js";
 import { createInspector } from "./inspector.js";
 import { mountLibrary } from "./library.js";
 
@@ -87,6 +88,8 @@ export function shapeGeometry(f) {
 
 export function mountStudio(api) {
   const { scene, camera, canvas, controls, ground } = api;
+  let trailingTool = null;
+  const referenceMeshes = () => trailingTool?.getMeshes() || api.getMeshes();
   for (const id of [
     "btn-redo",
     "btn-undo",
@@ -169,7 +172,7 @@ export function mountStudio(api) {
       .ids()
       .map((id) => ({
         f: api.getDoc().features.find((f) => f.id === id),
-        m: api.getMeshes().get(id),
+        m: referenceMeshes().get(id),
       }))
       .filter((x) => x.f && x.m && x.m.visible);
   const boxOf = (items) =>
@@ -291,7 +294,7 @@ export function mountStudio(api) {
       (s, i) =>
         `<button class="shape-card" draggable="true" data-shape="${s}" title="Choose ${s.toLowerCase()}, then click the workplane to place it"><svg viewBox="-10 0 56 64" style="color:${colors[i % colors.length]}"><g fill="currentColor" stroke="rgba(0,0,0,.15)" stroke-width="1.5" stroke-linejoin="round">${icons[s] || icons.Sphere}</g></svg><span>${s}</span></button>`,
     ).join("") +
-    '<p class="palette-tip">Choose a shape, move its ghost, then click to place.<br>Escape cancels.</p><label class="snap-control">Snap grid<select id="shape-snap"><option value="1">1 mm</option><option value="0.5">0.5 mm</option><option value="0.1">0.1 mm</option><option value="5">5 mm</option></select></label>';
+    '<p class="palette-tip">Choose a shape, move its ghost, then click to place.<br>Escape cancels.</p><label class="snap-control">Snap grid<select id="shape-snap"><option value="1">1 mm</option><option value="0.5">0.5 mm</option><option value="0.1">0.1 mm</option><option value="0.01">0.01 mm</option><option value="0.001">0.001 mm</option><option value="0.00001">0.00001 mm</option><option value="5">5 mm</option></select></label>';
   try {
     if (!canvas.ownerDocument.defaultView.WebGLRenderingContext)
       throw new Error("Use vector previews when WebGL is unavailable");
@@ -452,6 +455,7 @@ export function mountStudio(api) {
     finish();
   };
   function sliceAtHeight(height) {
+    trailingTool?.cancel();
     const items = requireItems();
     if (!items) return;
     if (
@@ -487,6 +491,7 @@ export function mountStudio(api) {
   }
   $("#slice-shape").onclick = () => {};
   function groupShapes(mode = "union") {
+    trailingTool?.cancel();
     const items = requireItems(2);
     if (!items) return;
     try {
@@ -547,6 +552,7 @@ export function mountStudio(api) {
   }
   $("#group-shapes").onclick = () => groupShapes();
   $("#ungroup-shapes").onclick = () => {
+    trailingTool?.cancel();
     const items = requireItems();
     if (!items) return;
     const groups = items.filter((x) => x.f.children);
@@ -668,6 +674,10 @@ export function mountStudio(api) {
         e.stopImmediatePropagation();
         return;
       }
+      if (trailingTool?.pointerDown(e)) {
+        e.stopImmediatePropagation();
+        return;
+      }
       if (cruiseTool?.pointerDown(e)) {
         e.stopImmediatePropagation();
         return;
@@ -715,6 +725,8 @@ export function mountStudio(api) {
     true,
   );
   function startGesture(e, kind) {
+    if (trailingTool?.active && kind.startsWith("scale"))
+      return api.flash("Finish Trailing group move before resizing the group.");
     if (e.altKey && (kind === "move" || kind.startsWith("rotate")))
       shortcuts.copySelection(true);
     const items = requireItems();
@@ -840,7 +852,7 @@ export function mountStudio(api) {
         if (!point || !g.dragStart) return;
         const height = Math.round((point.y - g.dragStart.y) / snap) * snap;
         mat.makeTranslation(0, height, 0);
-        feedback.textContent = `${height.toFixed(2)} mm`;
+        feedback.textContent = `${height.toFixed(5)} mm`;
       } else {
         let change,
           pivot = g.center.clone();
@@ -914,7 +926,7 @@ export function mountStudio(api) {
           change = new THREE.Matrix4().makeScale(...scale);
           const size = g.box.getSize(new THREE.Vector3()).multiply(scale);
           feedback.textContent = g.scaleAxes
-            .map((axis) => `${size[axis].toFixed(2)} mm`)
+            .map((axis) => `${size[axis].toFixed(5)} mm`)
             .join(" × ");
         }
         mat
@@ -1086,6 +1098,7 @@ export function mountStudio(api) {
   });
   let editingProperties = false;
   const inspector = createInspector($("#shape-inspector"), {
+    readonlySize: () => trailingTool?.active,
     property: (action) => shortcuts.property(action),
     editFeature: api.editFeature
       ? (id) => {
@@ -1159,23 +1172,27 @@ export function mountStudio(api) {
           f.params = { ...f.params, [key]: value };
         }, commit),
       resize: (axis, value, commit) =>
-        change(() => {
-          const scale = new THREE.Vector3(1, 1, 1);
-          scale[axis] = value / size[axis];
-          const center = box.getCenter(new THREE.Vector3());
-          center.y = box.min.y;
-          const delta = new THREE.Matrix4()
-            .makeTranslation(...center)
-            .multiply(new THREE.Matrix4().makeScale(...scale))
-            .multiply(
-              new THREE.Matrix4().makeTranslation(...center.clone().negate()),
-            );
-          for (const { f, matrix } of originals)
-            f.matrix = delta
-              .clone()
-              .multiply(new THREE.Matrix4().fromArray(matrix))
-              .toArray();
-        }, commit),
+        trailingTool?.active
+          ? api.flash("Finish Trailing group move before resizing the group.")
+          : change(() => {
+              const scale = new THREE.Vector3(1, 1, 1);
+              scale[axis] = value / size[axis];
+              const center = box.getCenter(new THREE.Vector3());
+              center.y = box.min.y;
+              const delta = new THREE.Matrix4()
+                .makeTranslation(...center)
+                .multiply(new THREE.Matrix4().makeScale(...scale))
+                .multiply(
+                  new THREE.Matrix4().makeTranslation(
+                    ...center.clone().negate(),
+                  ),
+                );
+              for (const { f, matrix } of originals)
+                f.matrix = delta
+                  .clone()
+                  .multiply(new THREE.Matrix4().fromArray(matrix))
+                  .toArray();
+            }, commit),
     });
   }
 
@@ -1355,6 +1372,8 @@ export function mountStudio(api) {
   });
   const alignTool = mountAlign({
     ...api,
+    getMeshes: referenceMeshes,
+    previewMesh: (id) => api.getMeshes().get(id),
     transform,
     finish,
     prepare: () => {
@@ -1481,6 +1500,7 @@ export function mountStudio(api) {
     directGroup,
     ...api,
     selected,
+    getMeshes: referenceMeshes,
     boxOf,
     transform,
     editable,
@@ -1534,6 +1554,14 @@ export function mountStudio(api) {
       pivotTool.cancelPicking();
       pickingPlane = false;
     },
+  });
+  trailingTool = mountTrailingGroup({
+    ...api,
+    objectTools,
+    geometry: (f) =>
+      api.featureGeometry ? api.featureGeometry(f) : shapeGeometry(f),
+    prepare: cancelWorkspaceTools,
+    refresh: update,
   });
   decorateTools();
   mountEditorChrome();

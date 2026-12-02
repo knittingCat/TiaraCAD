@@ -27,11 +27,13 @@ The existing `tlib install knittingCat/TiaraCAD`, `tiaracad`, and `tiaracad-stop
 - **Select:** click a shape, Shift-click to add/remove shapes, or drag a rectangle in empty space. Selection order matters for placement tools.
 - **On-shape controls:** white corner squares resize width/depth, black midpoint handles resize one axis, the white top square changes height, and the black cone lifts. Curved arrows rotate, with a protractor while dragging. Drag a shape to move it, footprint/height handles to resize, the lift handle to raise it, or any of three rotation handles. Exact dimensions and color are editable in the shape inspector. Shift snaps rotation to 45°, constrains moves to one axis, and makes scaling uniform. Alt scales about the center or drags a copy.
 - **Rotate around object:** click the tool, click shape 1, then shape 2. Three rotation arcs appear around shape 2's center. Drag an arc to choose its axis and rotate shape 1 around that center. Shape 2 stays fixed; rotation supports undo/redo. Escape exits the tool.
+- **Trailing group move:** select a group and click the chain/group-arrow tool, then click a member or choose it from the reference list. The highlighted member becomes the reference for dragging, lifting, dropping, Align, Align XY, and Bottom to top. The entire group follows while member-local transforms and spacing stay unchanged, including nested groups. Alignment hover previews show the whole moving group. Click Done or Escape to return to ordinary group selection. Resizing is disabled during trailing movement to preserve spacing.
 - **Group:** combine solids and subtract any selected hole shapes. Ungroup restores the original shapes with the group's transforms. Union, bundle, and intersect grouping are available through keyboard shortcuts.
 - **Align:** click the tool, the first shape, and the reference shape. Nine dots appear: minimum, center, and maximum along each axis. Hover to preview without changing the document; click a dot to align only its axis. Click a selected shape to keep it fixed, or choose Use selection bounds to align around the whole selection. Aligned dots turn gray. You can apply several axes before clicking empty space, Done, or Escape. With two or more shapes already selected, **L** opens Align using the whole selection's bounds. **Align XY** remains a separate one-step tool that centers the first shape on the reference without changing height.
 - **Bottom to top:** click the tool, then two shapes in order. The first moves to the second's top face and centers over it.
 - **Slice at height:** click the tool, enter an absolute height in millimetres above the base workplane. The material above that height is removed and the result has a closed, flat top.
 - **Workplane:** activate the tool and click a flat face. New shapes and SVGs sit on that face. Shift flips its up direction. Reset plane returns to the base plane. The workplane is saved with the design.
+- **STL import:** choose Import → Tiara / STEP / STL design, then select a binary or ASCII `.stl` file. Encoding is detected automatically, including binary files whose headers begin with `solid`. The mesh is added to the current design as one imported body, preserving its dimensions and coordinates (STL is treated as Z-up, like the STL exporter). Imported meshes support transforms, grouping, undo, and design saving.
 - **SVG import:** choose an SVG, enter width and thickness in millimetres, and import its filled outlines as a solid on the current workplane. Compound-path holes are preserved. Convert SVG text and strokes to filled outlines before importing. Raster images and embedded scripts are not imported.
 - **Threaded holes and screws:** click a flat face to place the tool at its geometric center, oriented perpendicular to the face. Position fields remain available for deliberate offsets.
 - **Ruler and notes:** place a ruler to read the selection's coordinates, or add notes to the workplane. Both are saved with your design. Click a note to edit it; clear its text to remove it.
@@ -108,6 +110,7 @@ Live Firebase verification also confirmed email account creation, owner cloud sa
 - `public/js/app.js`: original CAD engine, scene, sketch tools, file import/export, undo/redo.
 - `public/js/studio.js`: shape editor, geometry operations, workplanes, direct handles.
 - `public/js/primitives.js`: 17 parameterized primitives and curve detail settings.
+- `public/js/trailing-group.js`: member references for moving and aligning whole groups without ungrouping.
 - `public/js/inspector.js`: shape properties, material swatches, and draggable numeric sliders.
 - `public/js/shape-placement.js`: free-mouse ghost placement, cancellation, and drag-and-drop preview.
 - `public/js/align.js`: visual alignment dots, non-destructive hover previews, reference selection, and axis alignment.
@@ -116,10 +119,11 @@ Live Firebase verification also confirmed email account creation, owner cloud sa
 - `public/js/shortcuts.js`: keyboard commands, mirror, rulers, notes, shortcut help.
 - `public/js/cruise.js`: surface-snapping drag previews and Cruise reference planes.
 - `public/js/editor-chrome.js`: labeled toolbar groups, file menus, and workplane settings.
+- `public/js/stl-import.js`: binary/ASCII STL parsing, validation, normals, and coordinate conversion.
 - `public/js/svg-import.js`: SVG outline extrusion using the matching vendored Three.js SVG loader.
 - `public/js/library.js`: design library, device saves, authentication, Firestore synchronization.
 - `public/js/icons.js`, `public/logo.svg`, `public/studio.css`: tool icons, Tiara cat logo, UI.
 
 ## Rounded box source
 
-`public/vendor/RoundedBoxGeometry.js` is vendored from [Three.js r170](https://github.com/mrdoob/three.js/blob/r170/examples/jsm/geometries/RoundedBoxGeometry.js), matching the bundled renderer. It uses the existing [Three.js MIT license](public/vendor/three-LICENSE). It adds no npm runtime dependency.
+`public/vendor/RoundedBoxGeometry.js` is vendored from [Three.js r170](https://github.com/mrdoob/three.js/blob/r170/examples/jsm/geometries/RoundedBoxGeometry.js), matching the bundled renderer. It uses the existing [Three.js MIT license](public/vendor/three-LICENSE). The STL importer also vendors the matching [Three.js r170 STLLoader](https://github.com/mrdoob/three.js/blob/r170/examples/jsm/loaders/STLLoader.js) under that license. These add no npm runtime dependencies.

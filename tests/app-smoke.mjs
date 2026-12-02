@@ -46,6 +46,8 @@ const context = vm.createContext({
   window,
   document,
   console,
+  TextDecoder,
+  TextEncoder,
   DOMParser: window.DOMParser,
   localStorage: window.localStorage,
   Event: window.Event,
@@ -534,16 +536,31 @@ press("z");
 assert.equal(window.tiara.doc.features[0].params?.radius, undefined);
 press("z", true);
 assert.equal(window.tiara.doc.features[0].params.radius, 3);
-let slider = document.querySelector('input[type=range][data-control="steps"]');
-slider.value = "6";
-slider.dispatchEvent(new window.Event("input", { bubbles: true }));
+let slider = document.querySelector('[role="slider"][data-control="steps"]');
+const stepsTrack = slider.closest(".property-track");
+stepsTrack.getBoundingClientRect = () => ({ left: 0, width: 200 });
+stepsTrack.dispatchEvent(
+  new window.MouseEvent("pointerdown", {
+    clientX: 52.63,
+    button: 0,
+    bubbles: true,
+    cancelable: true,
+  }),
+);
 assert.equal(
-  document.querySelector('input[type=range][data-control="steps"]'),
+  document.querySelector('[role="slider"][data-control="steps"]'),
   slider,
-  "Preview must not replace the active slider",
+  "Preview must retain the active slider",
 );
 assert.equal(window.tiara.doc.features[0].params.steps, 6);
-slider.dispatchEvent(new window.Event("change", { bubbles: true }));
+stepsTrack.dispatchEvent(
+  new window.MouseEvent("pointerup", {
+    clientX: 52.63,
+    button: 0,
+    bubbles: true,
+    cancelable: true,
+  }),
+);
 let length = document.querySelector('[data-size="x"]');
 length.value = "35";
 length.dispatchEvent(new window.Event("change", { bubbles: true }));
@@ -562,9 +579,8 @@ assert.equal(window.tiara.doc.features[0].hole, true);
 document.querySelector("#make-solid").click();
 assert.equal(!!window.tiara.doc.features[0].hole, false);
 const radiusBubble = document.querySelector('[data-param="radius"]');
-radiusBubble
-  .closest(".property-track")
-  .querySelector('[type="range"]').getBoundingClientRect = () => ({
+radiusBubble.closest(".property-track").getBoundingClientRect = () => ({
+  left: 0,
   width: 200,
 });
 for (const [type, x] of [
@@ -580,7 +596,7 @@ for (const [type, x] of [
       cancelable: true,
     }),
   );
-assert.equal(window.tiara.doc.features[0].params.radius, 4);
+assert.equal(window.tiara.doc.features[0].params.radius, 3.999);
 press("z");
 assert.equal(window.tiara.doc.features[0].params.radius, 3);
 const savedProperties = JSON.stringify(window.tiara.doc);
@@ -721,4 +737,242 @@ clickTool("d-cancel");
 assert.equal(uncaughtErrors.length, 0);
 console.log(
   "PASS numbered property knobs drag and undo, and Finish Sketch feeds the next modeling tool",
+);
+
+// Five-decimal dimensions and radius survive regeneration and direct typing.
+document.querySelector("#create-design").click();
+window.tiara.addShape("Box");
+let precise = document.querySelector('[data-size="x"]');
+precise.value = "0.12345";
+precise.dispatchEvent(new window.Event("change", { bubbles: true }));
+assert.equal(document.querySelector('[data-size="x"]').value, "0.12345");
+assert.ok(
+  Math.abs(
+    window.tiara.shapeBounds()[0].max[0] -
+      window.tiara.shapeBounds()[0].min[0] -
+      0.12345,
+  ) < 0.000001,
+);
+precise = document.querySelector('[data-param="radius"]');
+precise.value = "0.12345";
+precise.dispatchEvent(new window.Event("change", { bubbles: true }));
+assert.equal(window.tiara.doc.features[0].params.radius, 0.12345);
+assert.equal(document.querySelector('[data-param="radius"]').value, "0.12345");
+const preciseThumb = document.querySelector('[data-param="radius"]');
+preciseThumb.dispatchEvent(
+  new window.KeyboardEvent("keydown", {
+    key: "ArrowRight",
+    bubbles: true,
+    cancelable: true,
+  }),
+);
+assert.equal(window.tiara.doc.features[0].params.radius, 0.12346);
+press("z");
+assert.equal(window.tiara.doc.features[0].params.radius, 0.12345);
+console.log(
+  "PASS five-decimal dimensions, radius, and slider keyboard steps remain precise",
+);
+
+key("Escape");
+document.querySelector("#create-design").click();
+for (let i = 0; i < 3; i++) window.tiara.addShape("Box");
+let trailDoc = structuredClone(window.tiara.doc);
+trailDoc.features.forEach(
+  (f, i) =>
+    (f.matrix = new original.namespace.Matrix4()
+      .makeTranslation([-30, 10, 100][i], 0, i === 2 ? 40 : 0)
+      .toArray()),
+);
+window.tiara.load(JSON.stringify(trailDoc));
+select(trailDoc.features.slice(0, 2).map((f) => f.id));
+clickTool("group-shapes");
+const trailingGroup = window.tiara.doc.features.find((f) => f.children),
+  referenceId = trailDoc.features[2].id;
+const childrenBefore = JSON.stringify(trailingGroup.children),
+  targetBefore = JSON.stringify(
+    window.tiara.doc.features.find((f) => f.id === referenceId),
+  );
+select([trailingGroup.id]);
+clickTool("trailing-group-tool");
+let memberSelect = document.querySelector("#trailing-group-panel select");
+assert.equal(memberSelect.options.length, 3);
+memberSelect.value = String(trailingGroup.children[0].id);
+memberSelect.dispatchEvent(new window.Event("change", { bubbles: true }));
+assert.equal(
+  document.querySelector('[data-size="x"]').disabled,
+  true,
+  "Trailing movement must not rescale the assembly",
+);
+select([trailingGroup.id, referenceId]);
+clickTool("align-xy");
+let movedGroup = window.tiara.doc.features.find(
+  (f) => f.id === trailingGroup.id,
+);
+assert.equal(
+  JSON.stringify(movedGroup.children),
+  childrenBefore,
+  "Member-local coordinates remain unchanged",
+);
+assert.equal(
+  JSON.stringify(window.tiara.doc.features.find((f) => f.id === referenceId)),
+  targetBefore,
+);
+assert.ok(Math.abs(movedGroup.matrix[12] - 130) < 1e-5);
+assert.ok(Math.abs(movedGroup.matrix[14] - 40) < 1e-5);
+press("z");
+assert.equal(
+  window.tiara.doc.features.find((f) => f.id === trailingGroup.id).matrix,
+  undefined,
+);
+press("z", true);
+assert.ok(
+  Math.abs(
+    window.tiara.doc.features.find((f) => f.id === trailingGroup.id)
+      .matrix[12] - 130,
+  ) < 1e-5,
+);
+select([trailingGroup.id]);
+key("ArrowRight");
+assert.ok(
+  Math.abs(
+    window.tiara.doc.features.find((f) => f.id === trailingGroup.id)
+      .matrix[12] - 131,
+  ) < 1e-5,
+);
+select([trailingGroup.id, referenceId]);
+clickTool("align-shapes");
+const stationaryPoint = window.tiara.screen(90.1, 20, 40);
+pointer("pointerdown", ...stationaryPoint);
+pointer("pointerup", ...stationaryPoint);
+document
+  .querySelector('[data-align-axis="x"][data-align-anchor="center"]')
+  .click();
+assert.ok(
+  Math.abs(
+    window.tiara.doc.features.find((f) => f.id === trailingGroup.id)
+      .matrix[12] - 130,
+  ) < 1e-5,
+  "Alignment dots align the chosen member, not group center",
+);
+clickTool("align-shapes");
+document.querySelector(".done-trailing").click();
+select([trailingGroup.id]);
+clickTool("ungroup-shapes");
+const finalChildren = window.tiara.doc.features.filter(
+  (f) => f.id !== referenceId,
+);
+assert.ok(Math.abs(finalChildren[0].matrix[12] - 100) < 1e-5);
+assert.ok(Math.abs(finalChildren[1].matrix[12] - 140) < 1e-5);
+assert.ok(finalChildren.every((f) => Math.abs(f.matrix[14] - 40) < 1e-5));
+assert.equal(uncaughtErrors.length, 0);
+console.log(
+  "PASS trailing member alignment, nudging, undo/redo, and ungroup preserve member offsets and the stationary target",
+);
+
+// A member inside a nested, translated group remains the placement reference.
+select(finalChildren.map((f) => f.id));
+clickTool("group-shapes");
+let innerGroup = window.tiara.doc.features.find((f) => f.children);
+select([innerGroup.id, referenceId]);
+clickTool("group-shapes");
+let outerGroup = window.tiara.doc.features[0];
+window.tiara.addShape("Box");
+const supportId = window.tiara.doc.features.at(-1).id;
+select([outerGroup.id]);
+clickTool("trailing-group-tool");
+memberSelect = document.querySelector("#trailing-group-panel select");
+assert.equal(memberSelect.options.length, 4);
+memberSelect.value = memberSelect.options[1].value;
+memberSelect.dispatchEvent(new window.Event("change", { bubbles: true }));
+const nestedBefore = JSON.stringify(outerGroup.children);
+select([outerGroup.id, supportId]);
+clickTool("stack-shapes");
+outerGroup = window.tiara.doc.features.find((f) => f.id === outerGroup.id);
+assert.equal(JSON.stringify(outerGroup.children), nestedBefore);
+assert.equal(outerGroup.matrix[13], 20);
+assert.ok(Math.abs(outerGroup.matrix[12] + 100) < 1e-5);
+assert.ok(Math.abs(outerGroup.matrix[14] + 40) < 1e-5);
+document.querySelector(".done-trailing").click();
+assert.equal(uncaughtErrors.length, 0);
+console.log(
+  "PASS nested group member drives bottom-to-top placement while all child transforms stay fixed",
+);
+
+// Real file-input workflow appends both STL encodings, selects them, and supports undo.
+document.querySelector("#create-design").click();
+window.tiara.addShape("Box");
+const importTriangles = [
+  [
+    [0, 0, 0],
+    [0, 10, 0],
+    [10, 0, 0],
+  ],
+  [
+    [0, 0, 0],
+    [10, 0, 0],
+    [0, 0, 10],
+  ],
+  [
+    [0, 0, 0],
+    [0, 0, 10],
+    [0, 10, 0],
+  ],
+  [
+    [10, 0, 0],
+    [0, 10, 0],
+    [0, 0, 10],
+  ],
+];
+const asciiFile =
+  "solid tetra\n" +
+  importTriangles
+    .map(
+      (t) =>
+        "facet normal 0 0 0\nouter loop\n" +
+        t.map((v) => "vertex " + v.join(" ")).join("\n") +
+        "\nendloop\nendfacet\n",
+    )
+    .join("") +
+  "endsolid tetra\n";
+const binaryFile = new ArrayBuffer(284),
+  binaryView = new DataView(binaryFile);
+new Uint8Array(binaryFile).set(new TextEncoder().encode("solid binary"));
+binaryView.setUint32(80, 4, true);
+importTriangles.forEach((t, i) =>
+  t.forEach((v, j) =>
+    v.forEach((n, k) =>
+      binaryView.setFloat32(84 + i * 50 + 12 + j * 12 + k * 4, n, true),
+    ),
+  ),
+);
+const inputSTL = document.querySelector("#file-open");
+assert.match(inputSTL.accept, /stl/);
+for (const [name, bytes] of [
+  ["ascii.stl", new TextEncoder().encode(asciiFile).buffer],
+  ["binary.STL", binaryFile],
+]) {
+  Object.defineProperty(inputSTL, "files", {
+    configurable: true,
+    value: [{ name, arrayBuffer: async () => bytes }],
+  });
+  await inputSTL.onchange({ target: inputSTL });
+  assert.equal(window.tiara.doc.features.at(-1).type, "import");
+  assert.equal(
+    window.tiara.doc.features.at(-1).name,
+    name.replace(/\.stl$/i, ""),
+  );
+  assert.ok(Math.abs(window.tiara.volumes().at(-1) - 166.67) < 0.01);
+}
+assert.equal(window.tiara.stats().bodies, 3);
+press("z");
+assert.equal(window.tiara.stats().bodies, 2);
+press("z", true);
+assert.equal(window.tiara.stats().bodies, 3);
+select([window.tiara.doc.features.at(-1).id]);
+key("ArrowRight");
+assert.equal(window.tiara.doc.features.at(-1).type, "import");
+assert.ok(window.tiara.doc.features.at(-1).matrix);
+assert.equal(uncaughtErrors.length, 0);
+console.log(
+  "PASS binary and ASCII STL import through the file input, append, selection, undo/redo, and imported-body movement",
 );
