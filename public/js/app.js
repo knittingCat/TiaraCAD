@@ -5,10 +5,12 @@ import {
   frameFromNormal, frameMatrix, toWorld, toLocal, entityPolyline, distToEntity,
   computeProfiles, profileAt, extrudeGeometry, revolveGeometry, coplanarTriangles,
   computePlanarFlags, projectEntities, weldTJunctions, featureEdges, loftGeometry, planarFaceCenter,
+  translateGeometry, rotateGeometry, facePatch, inProfile,
 } from './geometry.js';
 import { METRIC, holeTool, screwGeometry } from './fasteners.js';
 import { FONTS, DEFAULT_FONT, fontIfReady, textProfiles } from './text.js';
 import { stlGeometry } from './stl-import.js';
+import { parseSvg, svgEntities, svgHeightFor } from './svg.js';
 import { buildStep } from './step.js';
 import { shapeGeometry, mountStudio } from './studio.js';
 
@@ -48,9 +50,11 @@ const gBodies = new THREE.Group();
 const gSketches = new THREE.Group();
 const gTemp = new THREE.Group();
 const gDraw = new THREE.Group();
+const gHover = new THREE.Group(); // highlight of the body face under the cursor
+const gGizmo = new THREE.Group(); // rotate handles
 const gGrid = new THREE.Group();
 const gOrigin = new THREE.Group();
-scene.add(gGrid, gOrigin, gBodies, gSketches, gTemp, gDraw);
+scene.add(gGrid, gOrigin, gBodies, gSketches, gTemp, gDraw, gHover, gGizmo);
 
 const bodyMat = new THREE.MeshStandardMaterial({ color: 0xb9c5d3, metalness: 0.15, roughness: 0.5, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
 const edgeMat = new THREE.LineBasicMaterial({ color: 0x27303a });
@@ -128,6 +132,8 @@ function restore(i) {
   } else if (mode === 'op') cancelOp();
   else if (mode === 'project') cancelProject();
   else if (mode === 'place') cancelPlace();
+  else if (mode === 'move') cancelMove();
+  else if (mode === 'rotate') cancelRotate();
   afterDocChange();
 }
 
@@ -166,12 +172,14 @@ function resolveProfiles(f) {
     seen.add(sk.id + ':' + idx);
     items.push({ profile: profs[idx], frame: sk.frame, sk });
   }
+  // flat faces of bodies picked in Extrude are stored with the feature as ready-made profiles
+  for (const patch of f.faces || []) for (const profile of patch.profiles) items.push({ profile, frame: patch.frame });
   if (!items.length) throw new Error('No profile selected');
   return items;
 }
 
-// Revolve goes around the world X, Y or Z axis. The axis has to lie in the sketch's plane,
-// which is true for the origin planes that contain it.
+// Revolve axes: the world X, Y or Z axis, a line through the middle of the first profile along its width or height
+// ('u' / 'v'), or the axis of a screw. An axis must be parallel to the profile (it may sit off its plane).
 const WORLD_AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 function axisFor(sk, ax) {
   if (ax.kind === 'u' || ax.kind === 'v') return {a:[0,0], d:ax.kind === 'u' ? [1,0] : [0,1]};
@@ -184,6 +192,33 @@ function axisFor(sk, ax) {
   return { a: [0, 0], d: [dot(f.u), dot(f.v)] };
 }
 const validAxes = (sk) => ['v', 'u', 'y', 'x', 'z'].filter((k) => { try { axisFor(sk, { kind: k }); return true; } catch { return false; } });
+function axisFor(items, ax) {
+  const f = items[0].frame;
+  if (WORLD_AXES[ax.kind]) return { point: [0, 0, 0], dir: WORLD_AXES[ax.kind] };
+  if (ax.kind === 'u' || ax.kind === 'v') {
+    const xs = items.flatMap((i) => i.profile.outer.pts.map((p) => p[0])), ys = items.flatMap((i) => i.profile.outer.pts.map((p) => p[1]));
+    return { point: toWorld(f, (Math.min(...xs) + Math.max(...xs)) / 2, (Math.min(...ys) + Math.max(...ys)) / 2), dir: ax.kind === 'u' ? f.u : f.v };
+  }
+  if (ax.kind === 'screw') {
+    const s = featureById(ax.id);
+    if (!s || s.type !== 'screw') throw new Error('That screw no longer exists');
+    return { point: toWorld(s.frame, s.center[0], s.center[1], 0), dir: s.frame.n };
+  }
+  return { point: [0, 0, 0], dir: WORLD_AXES.y };
+}
+function axisChoices() {
+  const base = [['y', 'Y axis'], ['x', 'X axis'], ['z', 'Z axis'], ['u', 'Through the middle, along the width'], ['v', 'Through the middle, along the height']]
+    .map(([kind, label]) => ({ value: kind, label, axis: { kind } }));
+  const screws = doc.features.filter((f) => f.type === 'screw').map((f) => ({ value: 's' + f.id, label: `${f.name} axis`, axis: { kind: 'screw', id: f.id } }));
+  return [...base, ...screws];
+}
+const axisValue = (ax) => (ax.kind === 'screw' ? 's' + ax.id : ax.kind);
+const validAxes = (items) => axisChoices().filter((c) => {
+  try {
+    const a = axisFor(items, c.axis);
+    return items.every((i) => Math.abs(i.frame.n[0] * a.dir[0] + i.frame.n[1] * a.dir[1] + i.frame.n[2] * a.dir[2]) < 1e-6);
+  } catch { return false; }
+}).map((c) => c.axis);
 
 // These features erase material from existing bodies instead of making a body of their own:
 // an extrude or text with a negative distance, a hole, and a loft set to Difference.
@@ -249,9 +284,7 @@ function baseFeatureGeometry(f, boxes = []) {
     const z0 = f.symmetric ? -h / 2 : 0;
     return extrudeGeometry(items, z0, h);
   }
-  const sk = items[0].sk;
-  if (items.some((i) => i.sk !== sk)) throw new Error('Revolve profiles must share one sketch');
-  return revolveGeometry(items, axisFor(sk, f.axis), f.angle);
+  return revolveGeometry(items, axisFor(items, f.axis), f.angle);
 }
 
 function makeBodyMesh(geometry) {
@@ -305,7 +338,21 @@ function afterDocChange() {
   const bodies = []; // { fid, geometry }; cuts edit earlier bodies in place
   for (const f of doc.features) {
     try {
-      if (isCut(f)) {
+      if (f.type === 'move') {
+        // while a move is being edited its bodies are shown unmoved, and the preview shows the new position
+        const live = !(mv && mv.editing === f.id);
+        const hit = bodies.filter((b) => b.geometry && f.targets.includes(b.fid));
+        if (!hit.length) featureErrors.set(f.id, 'The bodies to move no longer exist');
+        else if (live) hit.forEach((b) => (b.geometry = translateGeometry(b.geometry, f.offset)));
+      } else if (f.type === 'rotate') {
+        const live = !(rt && rt.editing === f.id);
+        const hit = bodies.filter((b) => b.geometry && f.targets.includes(b.fid));
+        if (!hit.length) featureErrors.set(f.id, 'The bodies to rotate no longer exist');
+        else if (live) {
+          const c = boxCenter(hit.map((b) => b.geometry));
+          hit.forEach((b) => (b.geometry = rotateGeometry(b.geometry, f.angles, c)));
+        }
+      } else if (isCut(f)) {
         const boxes = bodies.filter((b) => b.geometry).map((b) => b.geometry.boundingBox);
         if (!applyCut(bodies, featureGeometry(f, boxes))) featureErrors.set(f.id, `${f.type === 'hole' ? 'Hole' : 'Cut'} does not touch any body`);
       } else bodies.push({ fid: f.id, geometry: featureGeometry(f) });
@@ -337,6 +384,8 @@ function afterDocChange() {
   $('#btn-undo').disabled = hi <= 0;
   $('#btn-redo').disabled = hi >= hist.length - 1;
   if (mode === 'op') updatePreview();
+  else if (mode === 'move') updateMovePreview();
+  else if (mode === 'rotate') updateRotPreview();
 }
 
 const lineMat = (color, extra = {}) => new THREE.LineBasicMaterial({ color, ...extra });
@@ -512,13 +561,15 @@ function setMode(m) {
   sketchBtn.classList.toggle('active', m === 'pickPlane');
   $('#t-project').classList.toggle('active', m === 'project');
   exBtn.classList.toggle('active', m === 'op' && op.type === 'extrude');
-  revBtn.classList.toggle('active', m === 'op' && op.type === 'revolve');
   $('#t-loft').classList.toggle('active', m === 'op' && op.type === 'loft');
   $('#t-hole').classList.toggle('active', m === 'place' && pl.type === 'hole');
   $('#t-screw').classList.toggle('active', m === 'place' && pl.type === 'screw');
   $('#t-text').classList.toggle('active', m === 'place' && pl.type === 'text');
   planeMeshes.forEach((p) => (p.visible = m === 'pickPlane' || (m === 'place' && pl.type === 'text')));
   gOrigin.children.forEach(child => { if (child.isLine && child !== ground) child.visible = m !== 'idle'; });
+  $('#t-move').classList.toggle('active', m === 'move');
+  revBtn.classList.toggle('active', m === 'rotate');
+  planeMeshes.forEach((p) => (p.visible = m === 'pickPlane' || (m === 'place' && (pl.type === 'text' || pl.type === 'svg'))));
   snapMarker.visible = false;
   ground.visible = m !== 'sketch';
   gGrid.visible = m === 'sketch';
@@ -537,8 +588,10 @@ function setNavigation() {
 const HINTS = {
   idle: 'Drag shapes to move. Shift-click to select more. Right-drag to orbit; Shift + right-drag to pan. Press ? for shortcuts.',
   pickPlane: 'Pick an origin plane or a flat face to sketch on. Esc cancels.',
-  op: 'Click profiles to select them. A negative distance cuts. Enter confirms, Esc cancels.',
+  op: 'Click sketch profiles, or any flat face of a body (text tops, screw heads, box sides). A negative distance cuts. Enter confirms, Esc cancels.',
   project: 'Pick the sketch (list, or click it) and click a flat face to project onto. Default is the top face. Enter confirms.',
+  move: 'Click the bodies to move (Shift-click adds), then type how far to move them. Enter confirms.',
+  rotate: 'Click the bodies to rotate (Shift-click adds). Drag a ring to turn them (snaps to 22.5 degrees, hold Shift for free), or type the angles. Enter confirms.',
   place: 'Click a flat face to place it there, then adjust the size and position. Enter confirms.',
   loft: 'Click two profiles (in different sketches). Fill makes a new body, Difference cuts it out of existing bodies.',
   line: 'Line: click points, or click then type a length and press Enter. Enter or Esc ends the chain.',
@@ -548,7 +601,7 @@ const HINTS = {
 };
 function updateHint() {
   $('#hint').textContent = mode === 'sketch' ? HINTS[tool] : HINTS[mode === 'op' && op.type === 'loft' ? 'loft' : mode];
-  if (mode === 'op' && op.type === 'revolve') $('#hint').textContent = 'Click a profile, then pick the X, Y or Z axis to revolve around. Enter confirms.';
+  if (mode === 'op' && op.type === 'revolve') $('#hint').textContent = 'Click a sketch profile or a flat face (such as the side of a screw head), then pick the axis to revolve around. Enter confirms.';
 }
 
 // ---- sketch ----
@@ -871,6 +924,17 @@ function toggleSnap() {
   syncSketchToolbar();
 }
 
+// Lines marked noFill (imported SVG outlines) never shade; this turns the fill on or off for the selection, or the whole sketch.
+function toggleFill() {
+  const ents = selEnts.size ? S.entities.filter((e) => selEnts.has(e.id)) : S.entities;
+  const filled = ents.filter((e) => e.type === 'line' && !e.construction);
+  if (!filled.length) { flash('No lines to fill.'); return; }
+  const to = !filled.every((e) => e.noFill); // all filled already -> turn the fill off
+  filled.forEach((e) => (e.noFill = to));
+  flash(to ? 'Lines only (not filled)' : 'Filled: closed shapes shade and can be extruded');
+  commit();
+}
+
 function toggleConstruction() {
   if (selEnts.size) {
     const ents = S.entities.filter((e) => selEnts.has(e.id));
@@ -1040,13 +1104,17 @@ let pl = null; // { type, editing, face: { frame, geometry?, tri? } | null, cent
 
 function openPlace(type, feature) {
   if (mode !== 'idle') return;
-  pl = { type, editing: null, face: null, center: [0, 0], size: 'M6', threaded: true, depth: defaultLength(), through: false, length: defaultLength() * 1.2, text: 'Text', font: DEFAULT_FONT, height: defaultLength(), distance: defaultLength() / 10, error: '' };
+  pl = { type, editing: null, face: null, center: [0, 0], size: 'M6', threaded: true, depth: defaultLength(), through: false, length: defaultLength() * 1.2, text: 'Text', font: DEFAULT_FONT, height: defaultLength(), distance: defaultLength() / 10, width: defaultLength() * 4, headWidth: METRIC.M6.s, headHeight: METRIC.M6.k, error: '' };
   fontIfReady(DEFAULT_FONT, afterFontLoad);
   if (feature) {
     pl.editing = feature.id;
     pl.face = { frame: feature.frame };
-    const keys = type === 'text' ? ['center', 'text', 'font', 'distance'] : ['center', 'size', 'threaded', 'depth', 'through', 'length'];
+    const keys = type === 'text' ? ['center', 'text', 'font', 'distance'] : ['center', 'size', 'threaded', 'depth', 'through', 'length', 'headWidth', 'headHeight'];
     for (const k of keys) if (feature[k] !== undefined) pl[k] = JSON.parse(JSON.stringify(feature[k]));
+    if (type === 'screw') { // screws made before head sizes were adjustable use the standard head
+      pl.headWidth = feature.headWidth || METRIC[pl.size].s;
+      pl.headHeight = feature.headHeight || METRIC[pl.size].k;
+    }
     if (type === 'text') pl.height = feature.size;
     const m = bodyMeshes.get(feature.id);
     if (m) m.visible = false;
@@ -1066,18 +1134,24 @@ function cancelPlace() {
 }
 
 function placeFields() {
+  if (pl.type === 'svg') return { type: 'svg', frame: pl.face && pl.face.frame, center: pl.center, width: pl.width };
   if (pl.type === 'text') return { type: 'text', frame: pl.face && pl.face.frame, center: pl.center, text: pl.text, font: pl.font, size: pl.height, distance: pl.distance };
   const m = METRIC[pl.size];
-  return { type: pl.type, frame: pl.face && pl.face.frame, center: pl.center, size: pl.size, diameter: m.d, pitch: m.p, threaded: pl.threaded, depth: pl.depth, through: pl.through, length: pl.length };
+  return { type: pl.type, frame: pl.face && pl.face.frame, center: pl.center, size: pl.size, diameter: m.d, pitch: m.p, threaded: pl.threaded, depth: pl.depth, through: pl.through, length: pl.length, headWidth: pl.headWidth, headHeight: pl.headHeight };
 }
 
 function renderPlaceDialog() {
   const d = $('#dialog');
   d.hidden = false;
-  const hole = pl.type === 'hole', isText = pl.type === 'text';
+  const hole = pl.type === 'hole', isText = pl.type === 'text', isSvg = pl.type === 'svg';
   const sizes = Object.keys(METRIC).map((k) => `<option value="${k}"${k === pl.size ? ' selected' : ''}>${k} x ${METRIC[k].p}</option>`).join('');
   const fonts = Object.keys(FONTS).map((k) => `<option${k === pl.font ? ' selected' : ''}>${esc(k)}</option>`).join('');
-  const specific = isText
+  const specific = isSvg
+    ? `<label>File</label><span class="val">${esc(svgData.name)}</span>
+       <label>Width (${unit})</label><input id="p-width" type="number" step="any" min="0" value="${fmtU(pl.width)}">
+       <label>Height</label><span class="val" id="p-height-ro"></span>
+       <label>Fill the middle</label><input id="p-fill" type="checkbox"${pl.fill ? ' checked' : ''} title="Filled shapes can be extruded; unfilled are lines only">`
+    : isText
     ? `<label>Text</label><input id="p-text" type="text" value="${esc(pl.text)}">
        <label>Font</label><select id="p-font">${fonts}</select>
        <label>Height (${unit})</label><input id="p-height" type="number" step="any" min="0" value="${fmtU(pl.height)}">
@@ -1088,9 +1162,11 @@ function renderPlaceDialog() {
        ${hole
     ? `<label>Depth (${unit})</label><input id="p-depth" type="number" step="any" min="0" value="${fmtU(pl.depth)}">
        <label>Through all</label><input id="p-through" type="checkbox"${pl.through ? ' checked' : ''}>`
-    : `<label>Length (${unit})</label><input id="p-len" type="number" step="any" min="0" value="${fmtU(pl.length)}">`}`;
+    : `<label>Length (${unit})</label><input id="p-len" type="number" step="any" min="0" value="${fmtU(pl.length)}">
+       <label>Head width (${unit})</label><input id="p-hw" type="number" step="any" min="0" value="${fmtU(pl.headWidth)}">
+       <label>Head height (${unit})</label><input id="p-hh" type="number" step="any" min="0" value="${fmtU(pl.headHeight)}">`}`;
   d.innerHTML = `
-    <h3>${{ hole: 'HOLE', screw: 'SCREW', text: 'TEXT' }[pl.type]}${pl.editing ? ' (EDIT)' : ''}</h3>
+    <h3>${{ hole: 'HOLE', screw: 'SCREW', text: 'TEXT', svg: 'IMPORT SVG' }[pl.type]}${pl.editing ? ' (EDIT)' : ''}</h3>
     <div class="rows">
       <label>Face</label><span class="val" id="p-face"></span>
       ${specific}
@@ -1100,18 +1176,31 @@ function renderPlaceDialog() {
     </div>
     <div class="actions"><button id="p-cancel">Cancel</button><button id="p-ok" class="ok">OK</button></div>`;
   const on = (id, ev, fn) => $(id).addEventListener(ev, fn);
-  if (isText) {
+  if (isSvg) {
+    on('#p-width', 'input', (e) => { pl.width = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
+    on('#p-fill', 'change', (e) => { pl.fill = e.target.checked; });
+  } else if (isText) {
     on('#p-text', 'input', (e) => { pl.text = e.target.value; updatePlacePreview(); });
     on('#p-font', 'change', (e) => { pl.font = e.target.value; updatePlacePreview(); });
     on('#p-height', 'input', (e) => { pl.height = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
     on('#p-dist', 'input', (e) => { pl.distance = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
   } else {
-    on('#p-size', 'change', (e) => { pl.size = e.target.value; updatePlacePreview(); });
+    on('#p-size', 'change', (e) => {
+      pl.size = e.target.value;
+      pl.headWidth = METRIC[pl.size].s; // a new size brings its standard head back
+      pl.headHeight = METRIC[pl.size].k;
+      if (!hole) { $('#p-hw').value = fmtU(pl.headWidth); $('#p-hh').value = fmtU(pl.headHeight); }
+      updatePlacePreview();
+    });
     on('#p-thr', 'change', (e) => { pl.threaded = e.target.checked; updatePlacePreview(); });
     if (hole) {
       on('#p-depth', 'input', (e) => { pl.depth = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
       on('#p-through', 'change', (e) => { pl.through = e.target.checked; updatePlacePreview(); });
-    } else on('#p-len', 'input', (e) => { pl.length = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
+    } else {
+      on('#p-len', 'input', (e) => { pl.length = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
+      on('#p-hw', 'input', (e) => { pl.headWidth = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
+      on('#p-hh', 'input', (e) => { pl.headHeight = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
+    }
   }
   on('#p-x', 'input', (e) => { pl.center[0] = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
   on('#p-y', 'input', (e) => { pl.center[1] = fromU(parseFloat(e.target.value) || 0); updatePlacePreview(); });
@@ -1123,8 +1212,15 @@ function renderPlaceDialog() {
 function updatePlacePreview() {
   gTemp.clear();
   pl.error = '';
-  if (!pl.face) pl.error = pl.type === 'text' ? 'Click a flat face or an origin plane to place the text' : 'Click a flat face to center the hole or screw on it';
-  else {
+  if (!pl.face) pl.error = pl.type === 'text' || pl.type === 'svg' ? `Click a flat face or an origin plane to place the ${pl.type === 'svg' ? 'drawing' : 'text'}` : 'Click a flat face to center the hole or screw on it';
+  else if (pl.type === 'svg') {
+    if (!(pl.width > 0)) pl.error = 'Width must be greater than zero';
+    else {
+      const flat = svgEntities(svgData.parsed, pl.width, pl.center).flatMap((e) => [...toWorld(pl.face.frame, ...e.a), ...toWorld(pl.face.frame, ...e.b)]);
+      gTemp.add(lineObject(flat, lineMat(0xff7a00, { depthTest: false })));
+      $('#p-height-ro').textContent = `${fmtU(svgHeightFor(svgData.parsed, pl.width))} ${unit}`;
+    }
+  } else {
     if (pl.face.geometry) gTemp.add(faceHighlight(pl.face.geometry, pl.face.tri).mesh);
     try {
       const boxes = [...bodyMeshes.values()].filter((m) => m.visible).map((m) => m.geometry.boundingBox);
@@ -1135,6 +1231,7 @@ function updatePlacePreview() {
       if (cut && !boxes.some((b) => b.intersectsBox(geometry.boundingBox))) pl.error = `The ${pl.type === 'hole' ? 'hole' : 'engraving'} does not touch any body`;
       if (pl.type === 'hole' && !pl.through && !(pl.depth > 0)) pl.error = 'Depth must be greater than zero';
       if (pl.type === 'screw' && !(pl.length > 0)) pl.error = 'Length must be greater than zero';
+      if (pl.type === 'screw' && !(pl.headHeight > 0)) pl.error = 'Head height must be greater than zero';
     } catch (err) {
       pl.error = err.message;
     }
@@ -1153,7 +1250,7 @@ function placeClick(ev) {
   setRay(ev);
   // text can also go on an origin plane; holes and screws need a body face
   const targets = [...bodyMeshes.values()].filter((m) => m.visible);
-  if (pl.type === 'text') targets.push(...planeMeshes);
+  if (pl.type === 'text' || pl.type === 'svg') targets.push(...planeMeshes);
   const hit = raycaster.intersectObjects(targets, false)[0];
   if (!hit) return;
   let frame;
@@ -1177,6 +1274,22 @@ function placeClick(ev) {
 
 function applyPlace() {
   if (!pl || pl.error || !pl.face) return;
+  if (pl.type === 'svg') { // the drawing becomes an ordinary sketch
+    const fill = !!pl.fill;
+    const entities = svgEntities(svgData.parsed, pl.width, pl.center).map((e) => ({ ...e, noFill: !fill, id: newId() }));
+    doc.counters.sketch++;
+    const sk = { id: newId(), name: 'Sketch' + doc.counters.sketch, frame: pl.face.frame, entities, hidden: false };
+    doc.sketches.push(sk);
+    doc.timeline.push({ kind: 'sketch', id: sk.id });
+    selected = { kind: 'sketch', id: sk.id };
+    pl = null;
+    gTemp.clear();
+    $('#dialog').hidden = true;
+    setMode('idle');
+    flash(`Imported ${entities.length} lines from ${svgData.name}.${fill ? ' Use Extrude on the shaded shapes.' : ' Lines only: select them and press F to fill the middle so you can extrude.'}`);
+    commit();
+    return;
+  }
   const fields = placeFields();
   let f;
   if (pl.editing) {
@@ -1198,6 +1311,283 @@ function applyPlace() {
   setTimeout(commit, 20);
 }
 
+// ---- SVG import: choose a file, then place it like text ----
+let svgData = null; // { name, parsed }
+
+async function importSvgFile(file) {
+  if (mode !== 'idle') { alert('Finish the current command first.'); return; }
+  try {
+    svgData = { name: file.name, parsed: parseSvg(await file.text()) };
+  } catch (err) {
+    alert('Could not import that SVG: ' + err.message);
+    return;
+  }
+  openPlace('svg');
+}
+
+// ======================================================================
+// Move: shift bodies by an offset
+// ======================================================================
+let mv = null; // { sel: [feature ids of the bodies], offset: [x, y, z] in mm, editing: feature id | null }
+
+function openMove(feature) {
+  if (mode !== 'idle') return;
+  const wanted = feature ? feature.targets : selFeatures.size ? [...selFeatures] : selected && selected.kind === 'feature' ? [selected.id] : [];
+  mv = { sel: wanted.filter((id) => bodyMeshes.has(id)), offset: feature ? feature.offset.slice() : [0, 0, 0], editing: feature ? feature.id : null };
+  setMode('move');
+  if (feature) afterDocChange(); // rebuild with this move left out so the bodies show where they were
+  renderMoveDialog();
+  updateMovePreview();
+}
+
+function cancelMove() {
+  mv = null;
+  gTemp.clear();
+  $('#dialog').hidden = true;
+  setMode('idle');
+  afterDocChange();
+}
+
+function renderMoveDialog() {
+  const d = $('#dialog');
+  d.hidden = false;
+  d.innerHTML = `
+    <h3>MOVE${mv.editing ? ' (EDIT)' : ''}</h3>
+    <div class="rows">
+      <label>Bodies</label><span class="val" id="m-sel"></span>
+      <label>X, right (${unit})</label><input id="m-x" type="number" step="any" value="${fmtU(mv.offset[0])}">
+      <label>Y, up (${unit})</label><input id="m-y" type="number" step="any" value="${fmtU(mv.offset[1])}">
+      <label>Z, toward you (${unit})</label><input id="m-z" type="number" step="any" value="${fmtU(mv.offset[2])}">
+      <div class="err" id="m-err"></div>
+    </div>
+    <div class="actions"><button id="m-cancel">Cancel</button><button id="m-ok" class="ok">OK</button></div>`;
+  ['x', 'y', 'z'].forEach((k, i) => $('#m-' + k).addEventListener('input', (e) => { mv.offset[i] = fromU(parseFloat(e.target.value) || 0); updateMovePreview(); }));
+  $('#m-cancel').onclick = cancelMove;
+  $('#m-ok').onclick = applyMove;
+  d.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyMove(); } }));
+}
+
+function updateMovePreview() {
+  if (!mv) return;
+  gTemp.clear();
+  for (const [id, mesh] of bodyMeshes) {
+    const moving = mv.sel.includes(id);
+    mesh.visible = !featureById(id).hidden && !moving;
+    if (moving) {
+      const ghost = new THREE.Mesh(mesh.geometry, previewMat);
+      ghost.position.set(...mv.offset);
+      gTemp.add(ghost);
+    }
+  }
+  const err = !mv.sel.length ? 'Click the bodies to move (Shift-click adds more)' : mv.offset.every((v) => v === 0) ? 'Enter how far to move' : '';
+  $('#m-sel').textContent = `${mv.sel.length} selected`;
+  $('#m-err').textContent = err;
+  $('#m-ok').disabled = !!err;
+}
+
+function moveClick(ev) {
+  setRay(ev);
+  const meshes = [...bodyMeshes].filter(([id]) => !featureById(id).hidden).map(([, m]) => m);
+  const hit = raycaster.intersectObjects(meshes, false)[0];
+  if (!hit) { if (!ev.shiftKey) { mv.sel = []; updateMovePreview(); } return; }
+  const id = hit.object.userData.featureId;
+  const at = mv.sel.indexOf(id);
+  if (at >= 0) mv.sel.splice(at, 1);
+  else if (ev.shiftKey) mv.sel.push(id);
+  else mv.sel = [id];
+  updateMovePreview();
+}
+
+function applyMove() {
+  if (!mv || !mv.sel.length || mv.offset.every((v) => v === 0)) return;
+  let f;
+  if (mv.editing) {
+    f = featureById(mv.editing);
+    f.targets = mv.sel.slice();
+    f.offset = mv.offset.slice();
+  } else {
+    doc.counters.move = (doc.counters.move || 0) + 1;
+    f = { id: newId(), name: 'Move' + doc.counters.move, type: 'move', targets: mv.sel.slice(), offset: mv.offset.slice(), profiles: [], hidden: false };
+    doc.features.push(f);
+    doc.timeline.push({ kind: 'feature', id: f.id });
+  }
+  selected = { kind: 'feature', id: f.id };
+  mv = null;
+  gTemp.clear();
+  $('#dialog').hidden = true;
+  setMode('idle');
+  commit();
+}
+
+// ======================================================================
+// Rotate (Tinkercad style): drag a ring around the selected bodies
+// ======================================================================
+let rt = null; // { sel: [feature ids], angles: [x, y, z] in degrees, editing: feature id | null }
+let ringDrag = null; // { axis, start, base }
+const RING_COLORS = [0xe5484d, 0x30a46c, 0x3e63dd];
+const RING_NORMALS = [new THREE.Vector3(1, 0, 0), new THREE.Vector3(0, 1, 0), new THREE.Vector3(0, 0, 1)];
+
+function boxCenter(geoms) {
+  const box = new THREE.Box3();
+  for (const g of geoms) { if (!g.boundingBox) g.computeBoundingBox(); box.union(g.boundingBox); }
+  return box.getCenter(new THREE.Vector3()).toArray();
+}
+
+function openRotate(feature) {
+  if (mode !== 'idle') return;
+  const wanted = feature ? feature.targets : selFeatures.size ? [...selFeatures] : selected && selected.kind === 'feature' ? [selected.id] : [];
+  rt = { sel: wanted.filter((id) => bodyMeshes.has(id)), angles: feature ? feature.angles.slice() : [0, 0, 0], editing: feature ? feature.id : null };
+  setMode('rotate');
+  if (feature) afterDocChange(); // rebuild with this rotation left out so the bodies show where they were
+  renderRotDialog();
+  updateRotPreview();
+}
+
+function cancelRotate() {
+  rt = null;
+  ringDrag = null;
+  gTemp.clear();
+  gGizmo.clear();
+  $('#dialog').hidden = true;
+  setMode('idle');
+  afterDocChange();
+}
+
+function renderRotDialog() {
+  const d = $('#dialog');
+  d.hidden = false;
+  d.innerHTML = `
+    <h3>ROTATE${rt.editing ? ' (EDIT)' : ''}</h3>
+    <div class="rows">
+      <label>Bodies</label><span class="val" id="r-sel"></span>
+      <label>About X (degrees)</label><input id="r-x" type="number" step="any" value="${rt.angles[0]}">
+      <label>About Y (degrees)</label><input id="r-y" type="number" step="any" value="${rt.angles[1]}">
+      <label>About Z (degrees)</label><input id="r-z" type="number" step="any" value="${rt.angles[2]}">
+      <div class="err" id="r-err"></div>
+    </div>
+    <div class="actions"><button id="r-cancel">Cancel</button><button id="r-ok" class="ok">OK</button></div>`;
+  ['x', 'y', 'z'].forEach((k, i) => $('#r-' + k).addEventListener('input', (e) => { rt.angles[i] = parseFloat(e.target.value) || 0; updateRotPreview(); }));
+  $('#r-cancel').onclick = cancelRotate;
+  $('#r-ok').onclick = applyRotate;
+  d.querySelectorAll('input').forEach((i) => i.addEventListener('keydown', (e) => { if (e.key === 'Enter') { e.preventDefault(); applyRotate(); } }));
+}
+
+function updateRotPreview() {
+  if (!rt) return;
+  gTemp.clear();
+  gGizmo.clear();
+  const geoms = [];
+  for (const [id, mesh] of bodyMeshes) {
+    const turning = rt.sel.includes(id);
+    mesh.visible = !featureById(id).hidden && !turning;
+    if (turning) geoms.push(mesh.geometry);
+  }
+  if (geoms.length) {
+    const c = boxCenter(geoms);
+    const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(...rt.angles.map((a) => (a * Math.PI) / 180), 'XYZ'));
+    for (const g of geoms) {
+      const ghost = new THREE.Mesh(g, previewMat);
+      ghost.quaternion.copy(q);
+      ghost.position.copy(new THREE.Vector3(...c).sub(new THREE.Vector3(...c).applyQuaternion(q)));
+      gTemp.add(ghost);
+    }
+    const box = new THREE.Box3();
+    geoms.forEach((g) => box.union(g.boundingBox));
+    const radius = box.getSize(new THREE.Vector3()).length() * 0.5 + 4;
+    RING_NORMALS.forEach((n, i) => {
+      const ring = new THREE.Mesh(new THREE.TorusGeometry(radius, Math.max(radius * 0.012, 0.3), 8, 72), new THREE.MeshBasicMaterial({ color: RING_COLORS[i], depthTest: false, transparent: true, opacity: 0.85 }));
+      ring.quaternion.setFromUnitVectors(new THREE.Vector3(0, 0, 1), n);
+      ring.position.set(...c);
+      ring.renderOrder = 10;
+      ring.userData.axis = i;
+      gGizmo.add(ring);
+    });
+  }
+  const err = !rt.sel.length ? 'Click the bodies to rotate (Shift-click adds more)' : rt.angles.every((v) => v === 0) ? 'Drag a ring or type an angle' : '';
+  $('#r-sel').textContent = `${rt.sel.length} selected`;
+  $('#r-err').textContent = err;
+  $('#r-ok').disabled = !!err;
+}
+
+function rotClick(ev) {
+  setRay(ev);
+  const meshes = [...bodyMeshes].filter(([id]) => !featureById(id).hidden).map(([, m]) => m);
+  const hit = raycaster.intersectObjects(meshes, false)[0];
+  if (!hit) { if (!ev.shiftKey) { rt.sel = []; rt.angles = [0, 0, 0]; renderRotDialog(); updateRotPreview(); } return; }
+  const id = hit.object.userData.featureId;
+  const at = rt.sel.indexOf(id);
+  if (at >= 0) rt.sel.splice(at, 1);
+  else if (ev.shiftKey) rt.sel.push(id);
+  else rt.sel = [id];
+  rt.angles = [0, 0, 0];
+  renderRotDialog();
+  updateRotPreview();
+}
+
+// angle of the pointer around a ring's axis, measured from the ring's centre
+function ringAngle(ev, axis) {
+  setRay(ev);
+  const c = new THREE.Vector3(...boxCenter(rt.sel.map((id) => bodyMeshes.get(id).geometry)));
+  const plane = new THREE.Plane().setFromNormalAndCoplanarPoint(RING_NORMALS[axis], c);
+  const p = new THREE.Vector3();
+  if (!raycaster.ray.intersectPlane(plane, p)) return null;
+  p.sub(c);
+  const a = RING_NORMALS[(axis + 1) % 3], b = RING_NORMALS[(axis + 2) % 3]; // right-handed pair around the axis
+  return (Math.atan2(p.dot(b), p.dot(a)) * 180) / Math.PI;
+}
+
+canvas.addEventListener('pointerdown', (ev) => {
+  if (mode !== 'rotate' || ev.button !== 0 || !rt || !gGizmo.children.length) return;
+  setRay(ev);
+  const hit = raycaster.intersectObjects(gGizmo.children, false)[0];
+  if (!hit) return;
+  const axis = hit.object.userData.axis;
+  const start = ringAngle(ev, axis);
+  if (start === null) return;
+  ringDrag = { axis, start, base: rt.angles[axis] };
+  canvas.setPointerCapture(ev.pointerId);
+  ev.stopImmediatePropagation();
+}, true);
+canvas.addEventListener('pointermove', (ev) => {
+  if (!ringDrag) return;
+  const now = ringAngle(ev, ringDrag.axis);
+  if (now === null) return;
+  let a = ringDrag.base + now - ringDrag.start;
+  if (!ev.shiftKey) a = Math.round(a / 22.5) * 22.5;
+  a = Math.round(a * 100) / 100;
+  rt.angles[ringDrag.axis] = ((a + 180) % 360 + 360) % 360 - 180;
+  ['x', 'y', 'z'].forEach((k, i) => { const el = $('#r-' + k); if (el) el.value = rt.angles[i]; });
+  updateRotPreview();
+  ev.stopImmediatePropagation();
+}, true);
+canvas.addEventListener('pointerup', (ev) => {
+  if (!ringDrag) return;
+  ringDrag = null;
+  ev.stopImmediatePropagation();
+}, true);
+
+function applyRotate() {
+  if (!rt || !rt.sel.length || rt.angles.every((v) => v === 0)) return;
+  let f;
+  if (rt.editing) {
+    f = featureById(rt.editing);
+    f.targets = rt.sel.slice();
+    f.angles = rt.angles.slice();
+  } else {
+    doc.counters.rotate = (doc.counters.rotate || 0) + 1;
+    f = { id: newId(), name: 'Rotate' + doc.counters.rotate, type: 'rotate', targets: rt.sel.slice(), angles: rt.angles.slice(), profiles: [], hidden: false };
+    doc.features.push(f);
+    doc.timeline.push({ kind: 'feature', id: f.id });
+  }
+  selected = { kind: 'feature', id: f.id };
+  rt = null;
+  gTemp.clear();
+  gGizmo.clear();
+  $('#dialog').hidden = true;
+  setMode('idle');
+  commit();
+}
+
 function flash(msg) { $('#status-msg').textContent = msg; }
 
 function toggleHideSelected() {
@@ -1205,7 +1595,7 @@ function toggleHideSelected() {
   const items = selFeatures.size
     ? [...selFeatures].map(featureById)
     : [selected.kind === 'sketch' ? sketchById(selected.id) : featureById(selected.id)];
-  const targets = items.filter((it) => it && !(it.type && isCut(it)));
+  const targets = items.filter((it) => it && !(it.type && (isCut(it) || it.type === 'move' || it.type === 'rotate')));
   if (!targets.length) { flash('A cut or hole has no body of its own to hide.'); return; }
   const hide = targets.some((it) => !it.hidden);
   targets.forEach((it) => (it.hidden = hide));
@@ -1244,10 +1634,11 @@ function openOp(type, feature) {
   if (mode !== 'idle') return;
   if (!feature && !doc.sketches.length) return flash('Create a sketch with a closed profile first, using Create Sketch on the workplane.');
   const fieldsOf = (src) => (type === 'extrude' ? { distance: src.distance, symmetric: src.symmetric } : type === 'loft' ? { op: src.op } : { angle: src.angle, axis: src.axis });
-  op = { type, sel: [], editing: null, error: '', ...fieldsOf({ distance: defaultLength(), symmetric: false, op: 'fill', angle: 360, axis: { kind: 'y' } }) };
+  op = { type, sel: [], faces: [], editing: null, error: '', ...fieldsOf({ distance: defaultLength(), symmetric: false, op: 'fill', angle: 360, axis: { kind: 'y' } }) };
   if (feature) {
     op.editing = feature.id;
     op.sel = feature.profiles.map((r) => ({ s: r.s, p: r.p.slice() }));
+    op.faces = JSON.parse(JSON.stringify(feature.faces || []));
     Object.assign(op, JSON.parse(JSON.stringify(fieldsOf(feature))));
     const m = bodyMeshes.get(feature.id);
     if (m) m.visible = false;
@@ -1266,14 +1657,15 @@ function cancelOp() {
   if (!op) return;
   op = null;
   gTemp.clear();
+  gHover.clear();
   $('#dialog').hidden = true;
   setMode('idle');
   afterDocChange();
 }
 
 function applyOp() {
-  if (!op || op.error || !op.sel.length) return;
-  const fields = op.type === 'extrude' ? { distance: op.distance, symmetric: op.symmetric } : op.type === 'loft' ? { op: op.op } : { angle: op.angle, axis: op.axis };
+  if (!op || op.error || !(op.sel.length + op.faces.length)) return;
+  const fields = op.type === 'extrude' ? { distance: op.distance, symmetric: op.symmetric, faces: JSON.parse(JSON.stringify(op.faces)) } : op.type === 'loft' ? { op: op.op } : { angle: op.angle, axis: op.axis, faces: JSON.parse(JSON.stringify(op.faces)) };
   let f;
   if (op.editing) {
     f = featureById(op.editing);
@@ -1293,6 +1685,7 @@ function applyOp() {
   selFeatures.clear();
   op = null;
   gTemp.clear();
+  gHover.clear();
   $('#dialog').hidden = true;
   setMode('idle');
   commit();
@@ -1310,6 +1703,7 @@ function renderDialog() {
       <label>Operation</label><span class="val" id="d-opname">New Body</span>`,
     revolve: () => `
       <label>Axis</label><select id="d-axis">${['u', 'v', 'x', 'y', 'z'].map((k) => `<option value="${k}"${op.axis.kind === k ? ' selected' : ''}>${k === "u" || k === "v" ? "Sketch " + k.toUpperCase() : "World " + k.toUpperCase()} axis</option>`).join('')}</select>
+      <label>Axis</label><select id="d-axis">${axisChoices().map((c) => `<option value="${c.value}"${c.value === axisValue(op.axis) ? ' selected' : ''}>${esc(c.label)}</option>`).join('')}</select>
       <label>Angle</label><input id="d-angle" type="number" step="any" min="0" max="360" value="${op.angle}">
       <label>Operation</label><span class="val">New Body</span>`,
     loft: () => `
@@ -1329,7 +1723,7 @@ function renderDialog() {
     $('#d-dir').addEventListener('change', (e) => { op.symmetric = e.target.value === 'sym'; updatePreview(); });
   } else if (op.type === 'revolve') {
     $('#d-angle').addEventListener('input', (e) => { op.angle = parseFloat(e.target.value) || 0; updatePreview(); });
-    $('#d-axis').addEventListener('change', (e) => { op.axis = { kind: e.target.value }; updatePreview(); });
+    $('#d-axis').addEventListener('change', (e) => { op.axis = axisChoices().find((c) => c.value === e.target.value).axis; updatePreview(); });
   } else {
     $('#d-loftop').addEventListener('change', (e) => { op.op = e.target.value; updatePreview(); });
   }
@@ -1340,9 +1734,9 @@ function renderDialog() {
 }
 
 function refreshDialog() {
-  const n = op.sel.length;
-  $('#d-sel').textContent = op.type === 'loft' ? `${n} of 2 selected` : n ? `${n} selected` : 'Select profiles';
-  if (op.type === 'revolve') $('#d-axis').value = op.axis.kind;
+  const n = op.sel.length + op.faces.length;
+  $('#d-sel').textContent = op.type === 'loft' ? `${n} of 2 selected` : n ? `${n} selected` : op.type === 'loft' ? 'Select profiles' : 'Select profiles or faces';
+  if (op.type === 'revolve') $('#d-axis').value = axisValue(op.axis);
   if (op.type === 'extrude') {
     const cut = isCut({ type: 'extrude', symmetric: op.symmetric, distance: op.distance });
     const name = $('#d-opname');
@@ -1357,13 +1751,29 @@ function updatePreview() {
   if (!op) return;
   gTemp.clear();
   op.error = '';
-  if (op.type === 'revolve' && op.sel.length) { // keep the axis on one that lies in the sketch plane
-    const ok = validAxes(sketchById(op.sel[0].s));
-    if (ok.length && !ok.includes(op.axis.kind)) op.axis = { kind: ok[0] };
+  let revolveItems = null;
+  if (op.type === 'revolve' && op.sel.length + op.faces.length) { // keep the axis on one that is parallel to the profile
+    try {
+      revolveItems = resolveProfiles({ profiles: op.sel, faces: op.faces });
+      const ok = validAxes(revolveItems);
+      if (ok.length && !ok.some((a) => axisValue(a) === axisValue(op.axis))) op.axis = ok[0];
+    } catch { /* reported below */ }
   }
-  if (op.sel.length && !(op.type === 'loft' && op.sel.length !== 2)) {
+  if (op.faces.length) { // outline the picked body faces
+    const flat = [];
+    for (const patch of op.faces) {
+      for (const pr of patch.profiles) {
+        for (const L of [pr.outer, ...pr.holes]) {
+          L.pts.forEach((a, i) => { const b = L.pts[(i + 1) % L.pts.length]; flat.push(...toWorld(patch.frame, a[0], a[1]), ...toWorld(patch.frame, b[0], b[1])); });
+        }
+      }
+    }
+    gTemp.add(lineObject(flat, lineMat(0xff7a00, { depthTest: false })));
+  }
+  if (op.sel.length + op.faces.length && !(op.type === 'loft' && op.sel.length !== 2)) {
     try {
       const f = { matrix: op.editing ? featureById(op.editing)?.matrix : undefined, type: op.type, profiles: op.sel, distance: op.distance, symmetric: op.symmetric, angle: op.angle, axis: op.axis, op: op.op };
+      const f = { type: op.type, profiles: op.sel, faces: op.faces, distance: op.distance, symmetric: op.symmetric, angle: op.angle, axis: op.axis, op: op.op };
       const geometry = featureGeometry(f);
       const cut = isCut(f);
       gTemp.add(new THREE.Mesh(geometry, cut ? cutPreviewMat : previewMat));
@@ -1372,12 +1782,10 @@ function updatePreview() {
         const touches = [...bodyMeshes.values()].some((m) => m.visible && m.geometry.boundingBox.intersectsBox(box));
         if (!touches) op.error = 'Nothing to cut: this removes material from existing bodies, and none are in the way';
       }
-      if (op.type === 'revolve') {
-        const sk = sketchById(op.sel[0].s);
-        const ax = axisFor(sk, op.axis);
-        const L = 400, len = Math.hypot(...ax.d);
-        const d = [ax.d[0] / len, ax.d[1] / len];
-        gTemp.add(lineObject([...toWorld(sk.frame, ax.a[0] - d[0] * L, ax.a[1] - d[1] * L), ...toWorld(sk.frame, ax.a[0] + d[0] * L, ax.a[1] + d[1] * L)], lineMat(0xff7a00, { depthTest: false })));
+      if (op.type === 'revolve' && revolveItems) { // show the axis
+        const ax = axisFor(revolveItems, op.axis), L = 400;
+        const d = new THREE.Vector3(...ax.dir).normalize().multiplyScalar(L), p = new THREE.Vector3(...ax.point);
+        gTemp.add(lineObject([...p.clone().sub(d).toArray(), ...p.clone().add(d).toArray()], lineMat(0xff7a00, { depthTest: false })));
       }
     } catch (err) {
       op.error = err.message;
@@ -1386,20 +1794,63 @@ function updatePreview() {
   if ($('#dialog') && !$('#dialog').hidden) refreshDialog();
 }
 
-function opHover(ev) {
+// The nearest thing under the cursor: a sketch profile or, in Extrude only, a flat face of a body.
+function opPick(ev) {
   setRay(ev);
-  const hits = raycaster.intersectObjects(profileEntries.map((e) => e.mesh), false);
-  const next = hits.length ? profileEntries.find((e) => e.mesh === hits[0].object) : null;
+  const pHit = raycaster.intersectObjects(profileEntries.map((e) => e.mesh), false)[0];
+  const bHit = op.type === 'extrude' || op.type === 'revolve' ? raycaster.intersectObjects([...bodyMeshes.values()].filter((m) => m.visible), false)[0] : null;
+  if (bHit && (!pHit || bHit.distance < pHit.distance - 1e-3)) return { face: bHit };
+  return pHit ? { profile: pHit } : {};
+}
+
+const patchCache = new WeakMap(); // geometry -> Map(triangle -> patch); bodies are rebuilt on every edit, so this never goes stale
+function patchAt(geometry, tri) {
+  if (!patchCache.has(geometry)) patchCache.set(geometry, new Map());
+  const cache = patchCache.get(geometry);
+  if (!cache.has(tri)) cache.set(tri, facePatch(geometry, tri));
+  return cache.get(tri);
+}
+
+function opHover(ev) {
+  const pick = opPick(ev);
+  const next = pick.profile ? profileEntries.find((e) => e.mesh === pick.profile.object) : null;
   if (next !== hoverEntry) {
     hoverEntry = next;
     refreshProfileStyles();
   }
-  canvas.style.cursor = next ? 'pointer' : 'default';
+  gHover.clear();
+  if (pick.face) {
+    const patch = patchAt(pick.face.object.geometry, pick.face.faceIndex);
+    if (patch) {
+      const pos = pick.face.object.geometry.attributes.position.array;
+      const off = new THREE.Vector3(...patch.frame.n).multiplyScalar(0.05);
+      const v = [];
+      for (const t of patch.tris) for (let k = 0; k < 3; k++) v.push(pos[t * 9 + k * 3] + off.x, pos[t * 9 + k * 3 + 1] + off.y, pos[t * 9 + k * 3 + 2] + off.z);
+      const g = new THREE.BufferGeometry();
+      g.setAttribute('position', new THREE.Float32BufferAttribute(v, 3));
+      gHover.add(new THREE.Mesh(g, new THREE.MeshBasicMaterial({ color: 0x2f7de1, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false })));
+    }
+  }
+  canvas.style.cursor = next || pick.face ? 'pointer' : 'default';
 }
 
 function opClick(ev) {
-  setRay(ev);
-  const hits = raycaster.intersectObjects(profileEntries.map((e) => e.mesh), false);
+  const pick = opPick(ev);
+  if (pick.face) {
+    const patch = patchAt(pick.face.object.geometry, pick.face.faceIndex);
+    if (!patch) { flash('That surface is curved. Pick a flat face.'); return; }
+    const P = pick.face.point.toArray();
+    const at = op.faces.findIndex((f) => {
+      const [x, y] = toLocal(f.frame, P);
+      const off = (P[0] - f.frame.o[0]) * f.frame.n[0] + (P[1] - f.frame.o[1]) * f.frame.n[1] + (P[2] - f.frame.o[2]) * f.frame.n[2];
+      return Math.abs(off) < 1e-3 && f.profiles.some((pr) => inProfile([x, y], pr));
+    });
+    if (at >= 0) op.faces.splice(at, 1);
+    else op.faces.push({ frame: patch.frame, profiles: patch.profiles.map(({ outer, holes, area }) => ({ outer, holes, area })) });
+    updatePreview();
+    return;
+  }
+  const hits = pick.profile ? [pick.profile] : [];
   if (!hits.length) return;
   const entry = profileEntries.find((e) => e.mesh === hits[0].object);
   const p = toLocal(entry.sk.frame, hits[0].point.toArray());
@@ -1409,7 +1860,6 @@ function opClick(ev) {
   const existing = op.sel.findIndex((r) => r.s === entry.sk.id && profileAt(profs, r.p) === idx);
   if (existing >= 0) op.sel.splice(existing, 1);
   else {
-    if (op.type === 'revolve' && op.sel.length && op.sel[0].s !== entry.sk.id) op.sel = [];
     if (op.type === 'loft' && op.sel.length >= 2) op.sel.shift(); // keep the two most recent
     op.sel.push({ s: entry.sk.id, p });
   }
@@ -1437,8 +1887,8 @@ function renderTree() {
   doc.features.forEach((f) => {
     const sel = selected && selected.kind === 'feature' && selected.id === f.id;
     const err = featureErrors.get(f.id);
-    const cut = isCut(f);
-    const label = cut ? `${f.name} (${f.type === 'hole' ? 'hole' : 'cut'})` : `Body${++bodyNo} (${f.name})`;
+    const cut = isCut(f) || f.type === 'move' || f.type === 'rotate'; // these have no body of their own
+    const label = cut ? `${f.name} (${{ hole: 'hole', move: 'move', rotate: 'rotate' }[f.type] || 'cut'})` : `Body${++bodyNo} (${f.name})`;
     const eye = cut ? '<span class="eye"></span>' : `<button class="eye${f.hidden ? ' off' : ''}" data-act="eye-f" title="Show/hide">&#9673;</button>`;
     row(`child${sel ? ' sel' : ''}`, `${eye}<span class="name${f.hidden ? ' off' : ''}${err ? ' err' : ''}" title="${esc(err || label)}">${esc(label)}</span><button class="del" data-act="del-f" title="Delete">&#10005;</button>`, `data-kind="feature" data-id="${f.id}"`);
   });
@@ -1463,8 +1913,16 @@ function select(kind, id, add = false) {
     selected = selFeatures.size ? {kind, id: [...selFeatures][0]} : null;
   } else { selFeatures.clear(); selected = { kind, id }; }
   refreshSelectionHighlight();
-  renderTree();
-  renderTimeline();
+  markSelection();
+}
+
+// Highlights the selected rows without rebuilding the lists, so a double-click on a row still lands on the same element.
+function markSelection() {
+  document.querySelectorAll('#tree [data-id], #tl-items [data-id]').forEach((el) => {
+    const id = Number(el.dataset.id);
+    const on = (selected && selected.kind === el.dataset.kind && selected.id === id) || (el.dataset.kind === 'feature' && selFeatures.has(id));
+    el.classList.toggle('sel', !!on);
+  });
 }
 
 function editItem(kind, id) {
@@ -1472,7 +1930,9 @@ function editItem(kind, id) {
   if (kind === 'sketch') startSketch(sketchById(id));
   else {
     const f = featureById(id);
-    if (f && (f.type === 'hole' || f.type === 'screw' || f.type === 'text')) openPlace(f.type, f);
+    if (f && f.type === 'move') openMove(f);
+    else if (f && f.type === 'rotate') openRotate(f);
+    else if (f && (f.type === 'hole' || f.type === 'screw' || f.type === 'text')) openPlace(f.type, f);
     else if (f && !['import', 'shape', 'solid'].includes(f.type)) openOp(f.type, f);
   }
 }
@@ -1495,6 +1955,43 @@ function deleteFeature(id) {
   commit();
 }
 
+// While a tool is open, clicking an item's name in the browser or timeline picks it for the tool.
+function interiorPoint(prof) {
+  const pts = prof.outer.pts;
+  const c = [pts.reduce((a, p) => a + p[0], 0) / pts.length, pts.reduce((a, p) => a + p[1], 0) / pts.length];
+  if (inProfile(c, prof)) return c;
+  const xs = pts.map((p) => p[0]), ys = pts.map((p) => p[1]);
+  const [x0, x1, y0, y1] = [Math.min(...xs), Math.max(...xs), Math.min(...ys), Math.max(...ys)];
+  for (let i = 1; i < 40; i++) for (let j = 1; j < 40; j++) {
+    const p = [x0 + ((x1 - x0) * i) / 40, y0 + ((y1 - y0) * j) / 40];
+    if (inProfile(p, prof)) return p;
+  }
+  return c;
+}
+
+function pickByName(kind, id) {
+  const toggle = (list) => { const at = list.indexOf(id); if (at >= 0) list.splice(at, 1); else list.push(id); };
+  if (mode === 'move' && kind === 'feature' && bodyMeshes.has(id)) { toggle(mv.sel); updateMovePreview(); return true; }
+  if (mode === 'rotate' && kind === 'feature' && bodyMeshes.has(id)) { toggle(rt.sel); rt.angles = [0, 0, 0]; renderRotDialog(); updateRotPreview(); return true; }
+  if (mode === 'project' && kind === 'sketch') { proj.srcId = id; $('#p-sk').value = id; rebuildSketches(); updateProjectPreview(); return true; }
+  if (mode === 'op') {
+    if (kind === 'feature') { flash('Click the face of that body in the view to pick it.'); return true; }
+    const profs = sketchProfiles.get(id) || [];
+    if (!profs.length) { flash('That sketch has no closed shapes to pick.'); return true; }
+    const have = (i) => op.sel.some((r) => r.s === id && profileAt(profs, r.p) === i);
+    if (profs.every((_, i) => have(i))) op.sel = op.sel.filter((r) => r.s !== id);
+    else profs.forEach((prof, i) => {
+      if (have(i)) return;
+      if (op.type === 'loft' && op.sel.length >= 2) op.sel.shift();
+      op.sel.push({ s: id, p: interiorPoint(prof) });
+    });
+    refreshProfileStyles();
+    updatePreview();
+    return true;
+  }
+  return false;
+}
+
 $('#tree').addEventListener('click', (ev) => {
   const rowEl = ev.target.closest('[data-id]');
   if (!rowEl) return;
@@ -1504,7 +2001,7 @@ $('#tree').addEventListener('click', (ev) => {
   else if (act === 'eye-f') { const f = featureById(id); f.hidden = !f.hidden; commit(); }
   else if (act === 'del-sk') { if (mode === 'idle') deleteSketch(id); }
   else if (act === 'del-f') { if (mode === 'idle') deleteFeature(id); }
-  else select(kind, id);
+  else if (!pickByName(kind, id)) select(kind, id);
 });
 $('#tree').addEventListener('dblclick', (ev) => {
   const rowEl = ev.target.closest('[data-id]');
@@ -1524,6 +2021,7 @@ $('#tl-items').addEventListener('click', (ev) => {
   } else if(mode === 'project' && el.dataset.kind === 'sketch') {
     proj.srcId=id;$('#p-sk').value=String(id);updateProjectPreview();
   }
+  if (el && !pickByName(el.dataset.kind, Number(el.dataset.id))) select(el.dataset.kind, Number(el.dataset.id));
 });
 $('#tl-items').addEventListener('dblclick', (ev) => {
   const el = ev.target.closest('[data-id]');
@@ -1605,6 +2103,8 @@ canvas.addEventListener('pointerup', (ev) => {
   } else if (mode === 'op') opClick(ev);
   else if (mode === 'project') projectClick(ev);
   else if (mode === 'place') placeClick(ev);
+  else if (mode === 'move') moveClick(ev);
+  else if (mode === 'rotate') rotClick(ev);
   else if (mode === 'idle') {
     setRay(ev);
     const hit = raycaster.intersectObjects([...bodyMeshes.values()].filter((m) => m.visible), false)[0];
@@ -1635,7 +2135,7 @@ $('#t-sketch').onclick = (event) => {
   startSketch(null);
 };
 $('#t-extrude').onclick = () => openOp('extrude');
-$('#t-revolve').onclick = () => openOp('revolve');
+$('#t-revolve').onclick = () => (mode === 'rotate' ? cancelRotate() : openRotate());
 $('#t-project').onclick = () => (mode === 'project' ? cancelProject() : openProject());
 $('#t-hide').onclick = toggleHideSelected;
 $('#t-loft').onclick = () => openOp('loft');
@@ -1643,7 +2143,28 @@ $('#t-hole').onclick = () => openPlace('hole');
 $('#t-screw').onclick = () => openPlace('screw');
 $('#t-text').onclick = () => openPlace('text');
 document.querySelectorAll('[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
+$('#t-move').onclick = () => (mode === 'move' ? cancelMove() : openMove());
+$('#t-svg').onclick = () => (mode === 'idle' ? $('#file-svg').click() : null);
+// Fill without entering the sketch: the selected sketch, or the newest one
+$('#t-fill').onclick = () => {
+  if (mode !== 'idle') return;
+  const sk = selected && selected.kind === 'sketch' ? sketchById(selected.id) : doc.sketches[doc.sketches.length - 1];
+  if (!sk) { flash('Create or import a sketch first.'); return; }
+  const lines = sk.entities.filter((e) => e.type === 'line' && !e.construction);
+  if (!lines.length) { flash(`${sk.name} has no lines to fill.`); return; }
+  const to = !lines.every((e) => e.noFill);
+  lines.forEach((e) => (e.noFill = to));
+  flash(to ? `${sk.name}: lines only (not filled)` : `${sk.name}: filled, closed shapes can be extruded`);
+  commit();
+};
+$('#file-svg').onchange = (ev) => {
+  const file = ev.target.files[0];
+  ev.target.value = '';
+  if (file) importSvgFile(file);
+};
+document.querySelectorAll('.sketch-tools [data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
 $('#s-construction').onclick = toggleConstruction;
+$('#s-fill').onclick = toggleFill;
 $('#s-delete').onclick = deleteSelectedEntities;
 $('#s-snap').onclick = toggleSnap;
 $('#s-finish').onclick = finishSketch;
@@ -1654,9 +2175,34 @@ $('#unit').addEventListener('change', (e) => {
   gridKey = '';
   if (mode === 'op') { renderDialog(); updatePreview(); }
   else if (mode === 'place') { renderPlaceDialog(); updatePlacePreview(); }
+  else if (mode === 'move') { renderMoveDialog(); updateMovePreview(); }
   flash(`Units: ${unit}`);
   e.target.blur();
 });
+// Editing interface: 'shapes' (Tinkercad style) or 'cad' (Fusion style). Both edit the same design.
+const UI_KEY = 'tiaracad-ui';
+let studioGround = null;
+const cadGround = new THREE.GridHelper(400, 40, 0xa7b0bb, 0xc3cad3).geometry;
+function setInterface(ui) {
+  const cad = ui === 'cad';
+  document.body.dataset.ui = cad ? 'cad' : 'shapes';
+  // the dense blue Shapes grid hides sketch lines on the ground planes; CAD keeps the plain 10 mm grid
+  studioGround ||= { geometry: ground.geometry, opacity: ground.material.opacity, color: ground.material.color.clone() };
+  ground.geometry = cad ? cadGround : studioGround.geometry;
+  ground.material.opacity = cad ? 0.55 : studioGround.opacity;
+  $('#toolbar').hidden = !cad; // the shape bar stays: in CAD it only shows undo/redo, settings and the Import/Export menus (see style.css)
+  $('#shape-palette').hidden = cad;
+  document.querySelector('.palette-heading').hidden = cad;
+  $('#tree').hidden = !cad;
+  $('#timeline').hidden = !cad;
+  $('#ui-mode').value = cad ? 'cad' : 'shapes';
+  try { localStorage.setItem(UI_KEY, cad ? 'cad' : 'shapes'); } catch {}
+  flash(cad ? 'CAD editor: sketch, extrude, rotate and a timeline.' : 'Shape editor');
+}
+$('#ui-mode').addEventListener('change', (e) => { if (mode !== 'idle') { e.target.value = document.body.dataset.ui; flash('Finish the current command first.'); return; } setInterface(e.target.value); e.target.blur(); });
+let savedUi = 'shapes';
+try { if (localStorage.getItem(UI_KEY) === 'cad') savedUi = 'cad'; } catch {}
+setInterface(savedUi);
 $('#btn-undo').onclick = undo;
 $('#btn-redo').onclick = redo;
 document.querySelectorAll('#viewctl [data-view]').forEach((b) => (b.onclick = () => setView(b.dataset.view)));
@@ -1688,6 +2234,8 @@ window.addEventListener('keydown', (ev) => {
     if (mode === 'op') cancelOp();
     else if (mode === 'project') cancelProject();
     else if (mode === 'place') cancelPlace();
+    else if (mode === 'move') cancelMove();
+    else if (mode === 'rotate') cancelRotate();
     else if (mode === 'pickPlane') { hoverClear(); setMode('idle'); }
     else if (mode === 'sketch') {
       if (draw) cancelDrawing();
@@ -1700,6 +2248,8 @@ window.addEventListener('keydown', (ev) => {
     if (mode === 'op') { applyOp(); ev.preventDefault(); }
     else if (mode === 'project') { applyProject(); ev.preventDefault(); }
     else if (mode === 'place') { applyPlace(); ev.preventDefault(); }
+    else if (mode === 'move') { applyMove(); ev.preventDefault(); }
+    else if (mode === 'rotate') { applyRotate(); ev.preventDefault(); }
     else if (mode === 'sketch') { draw ? cancelDrawing() : finishSketch(); ev.preventDefault(); }
     return;
   }
@@ -1711,6 +2261,7 @@ window.addEventListener('keydown', (ev) => {
     else if (k === 'c') setTool('circle');
     else if (k === 'v') setTool('select');
     else if (k === 'x') toggleConstruction();
+    else if (k === 'f') toggleFill();
     else if (k === 'g') toggleSnap();
     else if (ev.key === 'Delete' || ev.key === 'Backspace') deleteSelectedEntities();
   } else if (mode === 'idle') {
@@ -1720,6 +2271,8 @@ window.addEventListener('keydown', (ev) => {
     else if (k === 'l') openOp('loft');
     else if (k === 'o') openPlace('hole');
     else if (k === 't') openPlace('text');
+    else if (k === 'm') openMove();
+    else if (k === 'r') openRotate();
     else if (k === 'h') toggleHideSelected();
     else if (ev.key === 'Delete' || ev.key === 'Backspace') {
       if (selected && selected.kind === 'feature') deleteFeature(selected.id);
@@ -2041,6 +2594,7 @@ window.tiara = {
   cameraDir: () => camera.position.clone().sub(controls.target).normalize().toArray(),
   hoverNormal: () => (hoverPlane ? hoverPlane.frame.n : null),
   load: (text) => { loadDoc(text); },
+  boxes: () => [...bodyMeshes.values()].map((m) => [m.geometry.boundingBox.min, m.geometry.boundingBox.max].map((v) => v.toArray().map((x) => +x.toFixed(2)))),
   volumes: () => [...bodyMeshes.values()].map((m) => {
     const p = m.geometry.attributes.position.array;
     let v = 0;

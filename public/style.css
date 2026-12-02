@@ -93,13 +93,27 @@ button { font: inherit; color: inherit; cursor: pointer; }
 .tl-chip i { width: 8px; height: 8px; border-radius: 2px; display: inline-block; }
 .tl-chip i.sketch { background: #2f7de1; }
 .tl-chip i.extrude { background: #e08a1e; }
-.tl-chip i.revolve { background: #8a4fd0; }
+.tl-chip i.revolve { background: #e0610f; }
 .tl-chip i.import { background: #3aa76d; }
 .tl-chip i.loft { background: #d0504f; }
 .tl-chip i.hole { background: #6b7380; }
 .tl-chip i.screw { background: #b08a2e; }
 .tl-chip i.text { background: #2a9d8f; }
+.tl-chip i.move { background: #e0610f; }
 #marquee { position: absolute; border: 1px solid #0b6bcb; background: rgba(11, 107, 203, .12); pointer-events: none; }
 #marquee[hidden] { display: none; }
 
 #status { display: flex; justify-content: space-between; padding: 3px 10px; background: #3b4350; color: #dfe4ea; font-size: 11px; }
+
+/* CAD editor: the top bar keeps only Undo/Redo, Settings (units) and the Import/Export file menus */
+body[data-ui="cad"] #shape-toolbar .toolbar-group[aria-label="Shapes"],
+body[data-ui="cad"] #shape-toolbar .toolbar-group[aria-label="Position"],
+body[data-ui="cad"] #shape-toolbar .toolbar-group[aria-label="Helpers"],
+body[data-ui="cad"] #shape-toolbar #duplicate-shapes,
+body[data-ui="cad"] #shape-toolbar #delete-shapes,
+body[data-ui="cad"] #shape-toolbar #workplane-tool,
+body[data-ui="cad"] #shape-toolbar #reset-workplane { display: none !important; }
+
+/* CAD editor: no Shapes-editor panel or on-shape handles */
+body[data-ui="cad"] #shape-inspector,
+body[data-ui="cad"] #shape-handles { display: none !important; }

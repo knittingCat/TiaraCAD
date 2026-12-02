@@ -1,6 +1,6 @@
 # TiaraCAD
 
-A friendly browser-based 3D design studio inspired by Tinkercad. Start with shapes, drag them onto a workplane, and build something. The cat logo is based on Tiara.
+A friendly browser-based 3D design studio with two editors on the same design: a Tinkercad-style **Shapes** editor (the default) and a Fusion-style **CAD** editor (sketch, extrude, rotate, cut, fasteners, text, timeline). The cat logo is based on Tiara.
 
 ## Run
 
@@ -20,9 +20,19 @@ No `npm install` is needed to run the app; there are no runtime npm dependencies
 
 The existing `tlib install knittingCat/TiaraCAD`, `tiaracad`, and `tiaracad-stop` launchers continue to work.
 
+## Choosing the editor
+
+Open a design from the library, then use the **Editor** menu in the top bar:
+
+- **Shapes** (default): drag shapes onto a workplane, resize and rotate them with handles, group, align, slice.
+- **CAD**: sketch, extrude, rotate, cut, fasteners, text, SVG, with the object browser and timeline.
+
+Both edit the same design, so you can switch at any time (not in the middle of a command), and a design made in one opens and keeps editing in the other. Shapes appear in CAD as ordinary bodies you can move, rotate, cut, sketch on, extrude faces of and put holes in; change their size and colour in the Shapes editor. The choice is remembered in the browser. In CAD, the top bar keeps Undo/Redo, Settings (units) and the **Import** and **Export** menus. **More tools** in the Shapes editor also shows the CAD toolbar.
+
 ## Shape editor
 
 - **Shapes:** drag one of 17 shapes from the right palette: box, cylinder, sphere, cone, roof, wedge, torus, pyramid, tube, half sphere, round roof, polygon, star, heart, diamond, paraboloid, or capsule. Or click a palette shape, move the translucent ghost freely over the workplane, and click to place it. Escape cancels without creating anything. Ghost placement follows grid snap and custom workplanes.
+- **Shapes:** drag a box, cylinder, sphere, cone, roof, wedge, torus, or pyramid from the right palette. Or click a palette shape, move the translucent ghost freely over the workplane, and click to place. Escape cancels without creating anything. Ghost placement follows grid snap and custom workplanes.
 - **Tool flow:** select one or more shapes and apply the tool. Group, Ungroup, Duplicate, Delete, Align XY, and Bottom to top act immediately on valid selections. Align opens its dots; Slice opens its height dialog; pivot rotation opens its axis arcs. For reference-based tools, the last selected shape is the reference and earlier shapes move. With only one source selected, click the tool and pick just the target. Tool-first picking still works when nothing is selected.
 - **Select:** click a shape, Shift-click to add/remove shapes, or drag a rectangle in empty space. Selection order matters for placement tools.
 - **On-shape controls:** white corner squares resize width/depth, black midpoint handles resize one axis, the white top square changes height, and the black cone lifts. Curved arrows rotate, with a protractor while dragging. Drag a shape to move it, footprint/height handles to resize, the lift handle to raise it, or any of three rotation handles. Exact dimensions and color are editable in the shape inspector. Shift snaps rotation to 45°, constrains moves to one axis, and makes scaling uniform. Alt scales about the center or drags a copy.
@@ -48,12 +58,13 @@ The bottom **timeline** shows sketches and features. Click to select; Shift-clic
 The **properties panel** follows the supplied Tinkercad reference: solid/hole swatches, color, lock/hide, collapsible properties, and Length/Width/Height sliders with editable, draggable number knobs. Box Radius rounds edges; Box Steps controls rounding detail (1–20). Other curved shapes expose Steps (up to 64), and Polygon exposes Sides (3–12). Parameter changes preview live, commit on release, and support undo and cloud persistence. Radius is a local primitive parameter, so object scaling also scales its rounded edges.
 
  Existing `.tiara` files and STEP imports remain supported. STEP and STL exports skip hidden shapes and hole cutters.
+Existing `.tiara` files and STEP imports remain supported. STEP and STL exports skip hidden shapes and hole cutters.
 
-## Navigation and keyboard
+### Navigation and keyboard (Shapes editor)
 
 Right-drag or Ctrl-drag with the left button to orbit; middle-drag or Shift-right-drag to pan. Scroll or use +/− to zoom. F fits the selection. The ViewCube and left-side view buttons remain available.
 
-Press **?** or click the keyboard icon for the full shortcut reference. Mappings follow [Autodesk's keyboard shortcut sheet](https://assets.ctfassets.net/jl5ii4oqrdmc/6TNFVIF89KMN9CPLLH97U0/a1d49efd55bdf27b695b3a480f4f3448/Tinkercad_keyboard_shortcuts_2_up.pdf). Ctrl accepts Command on macOS; Alt accepts Option. Browsers or the operating system can reserve some combinations. Shortcuts leave text fields alone and use sketch bindings while editing a sketch.
+Press **?** or click the keyboard icon for the full shortcut reference. Mappings follow [Autodesk's keyboard shortcut sheet](https://assets.ctfassets.net/jl5ii4oqrdmc/6TNFVIF89KMN9CPLLH97U0/a1d49efd55bdf27b695b3a480f4f3448/Tinkercad_keyboard_shortcuts_2_up.pdf). Ctrl accepts Command on macOS; Alt accepts Option. Browsers or the operating system can reserve some combinations. Shortcuts leave text fields alone and use sketch bindings while editing a sketch. In the CAD editor the single-letter keys below are replaced by the CAD keys listed in the next section (Ctrl combinations still work).
 
 | Action | Shortcut |
 |---|---|
@@ -73,6 +84,64 @@ Press **?** or click the keyboard icon for the full shortcut reference. Mappings
 | Place ruler / note / cruise | R / N / C |
 
 Copy/paste uses the editor's own clipboard within the current app tab.
+
+## CAD editor
+
+Switch with the **Editor** menu. The toolbar has Create Sketch, Extrude, Rotate, Fill Difference, Text, Fill, Import SVG, Project, Move, Hole, Screw and Hide; the right side has the browser (origin planes, sketches, bodies) and the bottom has the timeline. Double-click a sketch or feature in the browser or timeline to edit it. **Clicking a name in the browser or timeline while a tool is open picks it for that tool**: a sketch's name picks all its closed shapes in Extrude and Fill Difference or sets the source in Project, a body's name picks that body in Move and Rotate.
+
+Keys in CAD: Create Sketch `S`, Extrude `E`, Rotate `R`, Fill Difference `L`, Text `T`, Project `P`, Move `M`, Hole `O`, Hide `H`, `Enter` confirms, `Esc` cancels, `Ctrl+Z` / `Ctrl+Shift+Z` undo and redo. Orbit with the ViewCube (drag it, or click a face, edge or corner), middle or right-drag pans, scroll zooms. Dragging in the viewport draws a selection box (bodies, or curves in the sketch Select tool; hold Shift to add).
+
+### Sketch
+- Tools: Line `L`, Rectangle `R`, Circle `C`, Select `V`, Construction `X` (toggles construction lines), Fill `F`, Delete `Del`. `Enter` finishes the sketch, `Esc` backs out.
+- Sizes are free. `G` turns on Grid Snap. A green dot shows when the cursor is on a grid vertex or an existing point, and clicking there snaps to it.
+- Exact sizes: after the first click, type a number and press `Enter`: length (line), diameter (circle), or `width,height` (rectangle; `Tab` types the comma).
+- Closed loops become profiles, including crossing lines and shapes inside shapes (the inner one becomes a hole). Circles that cross lines are not split yet.
+- **Fill** (`F` in a sketch, or the Fill tool in the main toolbar) turns the fill of a sketch's lines on or off. Lines marked "no fill" (imported SVG outlines by default) draw as plain lines and don't shade, so they can't be extruded until you fill them.
+
+### Extrude (`E`)
+Click one or more profiles, **or any flat face of any body** (the top of text, the top and sides of a screw's hex head, the faces of a box), or click a sketch's name. The face under the cursor highlights, and clicking it again deselects it. Set a distance and a direction (one side or symmetric). A face extrudes along its outward normal, so a positive distance builds a new body standing on the face and a negative distance cuts into the bodies behind it. Curved surfaces (a screw's thread, a cylinder wall) can't be picked. The picked face is copied into the feature, so it does not follow later changes to the body. A positive distance makes a new body. **A negative distance cuts**: it erases material from every body the shape passes through. The preview turns red and the operation reads "Cut".
+
+### Rotate (`R`)
+Tinkercad style. Click the bodies to turn (Shift-click adds more, or click their names); three rings (red X, green Y, blue Z) appear around them. **Drag a ring** to turn the bodies about that axis, snapping to 22.5 degrees (hold Shift for free turning), or type the angles. The bodies turn about the centre of their combined bounding box. Rotate is a timeline feature: double-click to edit, delete to undo it.
+
+### Revolve (older sketch revolve)
+The toolbar button now runs Rotate, but designs that already contain Revolve features still build and can be edited by double-clicking. Click a sketch profile **or any flat face of a body** (like Extrude), pick an axis, and set the angle. Axes: the world **X, Y or Z** axis, a line **through the middle of the profile** along its width or height, or the **axis of any screw** in the design. The axis must be parallel to the profile, but it can sit off to the side of it, so you can revolve a face around an axis that isn't in its plane. The profile must stay on one side of the axis: if the axis runs through the middle of it (for example a screw's hex flat around the screw's own axis) the sweep would cover the same ring twice, and you'll get a message instead. The dialog picks a valid axis for you.
+
+### Fill Difference (`L`)
+A loft between two profiles. Click two profiles from two sketches (on different planes). **Fill** makes a new body between them; **Difference** cuts that shape out of existing bodies. Profiles with the same number of points are matched point to point (circle to circle, rectangle to rectangle); otherwise both are resampled, so a rectangle lofted to a circle comes out with rounded corners. Profiles with holes are not supported yet.
+
+### Hole (`O`) and Screw
+Click a flat face (it centres the hole or screw on that face), pick an ISO metric size (M2 to M12), and adjust depth or position. **Hole** cuts a hole, optionally **threaded** (a real modelled helical thread) and optionally through all. **Screw** adds a hex-head screw, threaded or plain, standing on the face with the shank going into the part. You can set the **head width** (across the flats) and **head height** yourself; choosing a size fills in the standard ISO head, and you can then change it. The head must be wider than the screw. Both can be edited by double-clicking them.
+
+### Text (`T`)
+Click a flat face or an origin plane, type the text, pick a **font** (nine bundled ones: Helvetiker, Optimer and Droid in sans, serif, bold and mono), set the letter height, and set the **distance** like in Extrude. A positive distance raises the text as a new body; a **negative distance engraves** it into the bodies below. The position is the centre of the text. System fonts aren't available, only the bundled ones.
+
+### Import SVG
+Click Import SVG, choose an `.svg` file, then click a flat face or an origin plane and set the width (the height follows the drawing's proportions). The shapes arrive as lines only (the path itself, curves split into short segments) and the middle is **not** filled: by default they are ordinary solid lines marked "no fill", so closed shapes are not shaded and can't be extruded. Tick **Fill the middle** in the import dialog to get shaded, extrudable shapes straight away, or later select the sketch and click **Fill** (or open it and press **F**). Files over 4000 segments are refused: simplify them first. (The Shapes editor's own SVG import, described above, makes a solid instead.)
+
+### Project (`P`)
+Copies a sketch onto a face as a **new sketch**. By default it goes on the top face of the object. Choose the source sketch in the list (or click it, or click its name in the browser) and click another flat face to project there instead. The copy is independent of the original.
+
+### Move (`M`)
+Moves bodies. Select them first (click, or drag a box), then press `M` or click Move; or start Move and click the bodies or their names (Shift-click adds more). Type how far to move along X (right), Y (up) and Z (toward you), in the current units. The moved bodies preview in blue. Move is a timeline feature: double-click it to change the offset, delete it to put the bodies back. Sketches stay where they are; only bodies move.
+
+### Hide (`H`)
+Hides or shows the selected body or sketch. The eye icons in the browser do the same.
+
+### Units
+**Settings** (gear in the top bar) switches between mm, cm, m and in. It changes what you see and type: sketch readouts, typed dimensions, the grid, and every length in the dialogs. Designs are always stored in millimetres, so switching never changes a model. STEP exports are millimetres. Thread sizes stay metric (M6 is 6 mm). The choice is remembered in the browser.
+
+### Files
+- **Export** > Tiara design (`.tiara`) downloads the whole design, including imported bodies; **Import** > Tiara / STEP design opens it again, and features stay editable.
+- **Export** > STEP model downloads the visible bodies as a `.step` file (solid B-reps; flat faces are merged, curved surfaces stay faceted). **Import** also reads `.step` / `.stp`: each solid becomes an imported body you can sketch on, project onto, cut, move and rotate. Imported bodies are meshes (the original curved surfaces and features are not kept) and cannot be edited as features.
+- **Export** > STL writes the visible bodies for printing.
+- The design also autosaves in the browser, with undo/redo.
+
+### CAD limits
+- Cut (negative extrude, hole, Fill Difference set to Difference) is the only boolean in CAD; use Group in the Shapes editor for union, bundle and intersect.
+- Threaded holes and screws have many small facets, so they make files and STEP exports large.
+- No dimensions or constraints, no arcs, no trim.
+- Shapes made in the Shapes editor have no edit dialog in CAD; edit their size there.
 
 ## Design library and Firebase
 
@@ -101,13 +170,15 @@ npm install
 npm test
 ```
 
-Tests exercise the exact vendored geometry engine: primitives, transforms, SVG holes and validation, grouping, stacking, alignment, slicing caps, on-shape resizing/rotation/lift, workplane placement, library persistence, full app initialization, undo/redo, STEP output, and keyboard actions. Full app tests use a simulated DOM and renderer; they do not validate GPU rendering.
+Tests exercise the exact vendored geometry engine: primitives, transforms, SVG holes and validation, grouping, stacking, alignment, slicing caps, on-shape resizing/rotation/lift, workplane placement, library persistence, full app initialization, undo/redo, STEP output, and keyboard actions. Full app tests use a simulated DOM and renderer; they do not validate GPU rendering. The CAD editor's Rotate, Fill, pick-by-name and interface switch were checked by hand in headless Chrome, not by `npm test`.
 
 Live Firebase verification also confirmed email account creation, owner cloud save/read, and rejection of unauthenticated and cross-account reads. Temporary verification records and accounts were removed.
 
 ## Source layout
 
-- `public/js/app.js`: original CAD engine, scene, sketch tools, file import/export, undo/redo.
+- `public/js/app.js`: CAD engine, scene, sketch tools, Rotate, file import/export, undo/redo, the Editor switch.
+- `public/js/geometry.js`: profiles, extrude, revolve, loft, rotate, projection, mesh repair.
+- `public/js/fasteners.js`, `text.js`, `svg.js`, `step.js`: threaded holes and screws, text, CAD SVG import (lines), STEP writer.
 - `public/js/studio.js`: shape editor, geometry operations, workplanes, direct handles.
 - `public/js/primitives.js`: 17 parameterized primitives and curve detail settings.
 - `public/js/trailing-group.js`: member references for moving and aligning whole groups without ungrouping.
@@ -127,3 +198,4 @@ Live Firebase verification also confirmed email account creation, owner cloud sa
 ## Rounded box source
 
 `public/vendor/RoundedBoxGeometry.js` is vendored from [Three.js r170](https://github.com/mrdoob/three.js/blob/r170/examples/jsm/geometries/RoundedBoxGeometry.js), matching the bundled renderer. It uses the existing [Three.js MIT license](public/vendor/three-LICENSE). The STL importer also vendors the matching [Three.js r170 STLLoader](https://github.com/mrdoob/three.js/blob/r170/examples/jsm/loaders/STLLoader.js) under that license. These add no npm runtime dependencies.
+- `public/js/icons.js`, `public/logo.svg`, `public/studio.css`, `public/style.css`: tool icons, Tiara cat logo, UI.
