@@ -74,6 +74,33 @@ export function mountEditorChrome() {
         "pivot-tool",
       ],
     ],
+    [
+      "Modeling",
+      [
+        "t-sketch",
+        "t-extrude",
+        "t-revolve",
+        "t-loft",
+        "t-text",
+        "t-project",
+        "t-hole",
+        "t-screw",
+        "t-hide",
+      ],
+    ],
+    [
+      "Sketch",
+      [
+        "s-select",
+        "s-line",
+        "s-rect",
+        "s-circle",
+        "s-construction",
+        "s-delete",
+        "s-snap",
+        "s-finish",
+      ],
+    ],
     ["Position", ["align-xy", "stack-shapes", "slice-shape"]],
     [
       "Workplane",
@@ -87,18 +114,23 @@ export function mountEditorChrome() {
         "cruise-tool",
         "show-hidden",
         "keyboard-help",
-        "advanced-toggle",
       ],
     ],
   ];
   for (const [name, ids] of groups) {
     const group = document.createElement("div");
     group.className = "toolbar-group";
+    if (name === "Sketch") group.classList.add("sketch-actions");
+    if (name === "Modeling") group.classList.add("modeling-actions");
     group.setAttribute("role", "group");
     group.setAttribute("aria-label", name);
     for (const id of ids) {
       const b = $("#" + id);
-      if (b) group.append(b);
+      if (b) {
+        if (name === "Modeling") b.title = b.title.replace(/\s*\([A-Z]\)$/, "");
+        b.querySelector("svg")?.classList.add("tool-icon");
+        group.append(b);
+      }
     }
     toolbar.append(group);
   }
@@ -108,6 +140,9 @@ export function mountEditorChrome() {
   files.setAttribute("aria-label", "Files");
   files.append(imports, exports);
   toolbar.append(files);
+  $("#advanced-toggle").remove();
+  $("#toolbar").hidden = true;
+  $("#timeline").hidden = false;
   toolbar.querySelectorAll(":scope > .sep").forEach((x) => x.remove());
   const tooltip = document.createElement("div");
   tooltip.id = "tool-tooltip";

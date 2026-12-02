@@ -22,7 +22,7 @@ The existing `tlib install knittingCat/TiaraCAD`, `tiaracad`, and `tiaracad-stop
 
 ## Shape editor
 
-- **Shapes:** drag a box, cylinder, sphere, cone, roof, wedge, torus, or pyramid from the right palette. Or click a palette shape, move the translucent ghost freely over the workplane, and click to place it. Escape cancels without creating anything. Ghost placement follows grid snap and custom workplanes.
+- **Shapes:** drag one of 17 shapes from the right palette: box, cylinder, sphere, cone, roof, wedge, torus, pyramid, tube, half sphere, round roof, polygon, star, heart, diamond, paraboloid, or capsule. Or click a palette shape, move the translucent ghost freely over the workplane, and click to place it. Escape cancels without creating anything. Ghost placement follows grid snap and custom workplanes.
 - **Tool flow:** select one or more shapes and apply the tool. Group, Ungroup, Duplicate, Delete, Align XY, and Bottom to top act immediately on valid selections. Align opens its dots; Slice opens its height dialog; pivot rotation opens its axis arcs. For reference-based tools, the last selected shape is the reference and earlier shapes move. With only one source selected, click the tool and pick just the target. Tool-first picking still works when nothing is selected.
 - **Select:** click a shape, Shift-click to add/remove shapes, or drag a rectangle in empty space. Selection order matters for placement tools.
 - **On-shape controls:** white corner squares resize width/depth, black midpoint handles resize one axis, the white top square changes height, and the black cone lifts. Curved arrows rotate, with a protractor while dragging. Drag a shape to move it, footprint/height handles to resize, the lift handle to raise it, or any of three rotation handles. Exact dimensions and color are editable in the shape inspector. Shift snaps rotation to 45°, constrains moves to one axis, and makes scaling uniform. Alt scales about the center or drags a copy.
@@ -39,7 +39,13 @@ The existing `tlib install knittingCat/TiaraCAD`, `tiaracad`, and `tiaracad-stop
 - **Toolbar:** a compact, single-row icon toolbar keeps the workplane spacious. Hover or keyboard-focus a tool to see its name; narrow windows scroll the row horizontally. Import and Export menus list file formats. Workplane settings keeps display units and snap spacing together. View buttons have icons and visible labels.
 - **Save status:** edits save automatically to the device and, when signed in, Firebase. Click the status for the specific cloud error, retry, or a downloadable backup. Transient connection failures retry automatically. Oversized preview images are omitted from cloud documents.
 
-The Fusion-style object browser and timeline are removed from the main interface. Sketch, extrusion, revolve, loft, text, fastener, and projection tools are available under **More tools**. Existing `.tiara` files and STEP imports remain supported. STEP and STL exports skip hidden shapes and hole cutters.
+The Fusion-style object browser stays removed. Sketch, Extrude, Revolve, Loft (Fill Difference), Text, Project, Hole, and Screw are directly available in the regular top toolbar. Sketch drawing controls replace modeling controls in that same row while editing a sketch.
+
+The bottom **timeline** shows sketches and features. Click to select; Shift-click adds bodies to a selection; double-click a sketch or modeling feature to edit it. While Extrude, Revolve, or Loft is open, click sketch entries to choose profiles. Create Sketch starts on the current workplane (Shift-click the tool to choose another plane or face). Finishing a sketch keeps it selected for the next operation. Revolve offers sketch U/V axes for offset and custom workplanes, as well as valid world axes. Moving, resizing, and rotating modeling features retains their editable parameters. Text starts on the current workplane; Project uses the selected body's top face when available.
+
+The **properties panel** follows the supplied Tinkercad reference: solid/hole swatches, color, lock/hide, collapsible properties, and Length/Width/Height sliders with editable, draggable number knobs. Box Radius rounds edges; Box Steps controls rounding detail (1–20). Other curved shapes expose Steps (up to 64), and Polygon exposes Sides (3–12). Parameter changes preview live, commit on release, and support undo and cloud persistence. Radius is a local primitive parameter, so object scaling also scales its rounded edges.
+
+ Existing `.tiara` files and STEP imports remain supported. STEP and STL exports skip hidden shapes and hole cutters.
 
 ## Navigation and keyboard
 
@@ -101,6 +107,8 @@ Live Firebase verification also confirmed email account creation, owner cloud sa
 
 - `public/js/app.js`: original CAD engine, scene, sketch tools, file import/export, undo/redo.
 - `public/js/studio.js`: shape editor, geometry operations, workplanes, direct handles.
+- `public/js/primitives.js`: 17 parameterized primitives and curve detail settings.
+- `public/js/inspector.js`: shape properties, material swatches, and draggable numeric sliders.
 - `public/js/shape-placement.js`: free-mouse ghost placement, cancellation, and drag-and-drop preview.
 - `public/js/align.js`: visual alignment dots, non-destructive hover previews, reference selection, and axis alignment.
 - `public/js/object-tools.js`: tool-first object picking and inline settings.
@@ -111,3 +119,7 @@ Live Firebase verification also confirmed email account creation, owner cloud sa
 - `public/js/svg-import.js`: SVG outline extrusion using the matching vendored Three.js SVG loader.
 - `public/js/library.js`: design library, device saves, authentication, Firestore synchronization.
 - `public/js/icons.js`, `public/logo.svg`, `public/studio.css`: tool icons, Tiara cat logo, UI.
+
+## Rounded box source
+
+`public/vendor/RoundedBoxGeometry.js` is vendored from [Three.js r170](https://github.com/mrdoob/three.js/blob/r170/examples/jsm/geometries/RoundedBoxGeometry.js), matching the bundled renderer. It uses the existing [Three.js MIT license](public/vendor/three-LICENSE). It adds no npm runtime dependency.

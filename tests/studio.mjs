@@ -302,7 +302,10 @@ tool("delete-shapes", ids.slice());
 assert.equal(doc.features.length, 2);
 console.log("PASS duplicate and delete");
 assert.equal(document.querySelector("#tree").hidden, true);
-assert.equal(document.querySelectorAll(".shape-card").length, 8);
+assert.equal(
+  document.querySelectorAll(".shape-card").length,
+  mod.namespace.SHAPES.length,
+);
 assert.equal(
   document.querySelectorAll("#shape-toolbar button:not(:has(svg))").length,
   0,

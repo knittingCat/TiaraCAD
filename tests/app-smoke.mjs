@@ -519,3 +519,206 @@ assert.equal(uncaughtErrors.length, 0);
 console.log(
   "PASS free-mouse ghost placement integrates with the real editor and undo/redo",
 );
+
+// Inspector controls preview live, commit once, and survive undo and JSON reload.
+key("Escape");
+document.querySelector("#create-design").click();
+window.tiara.addShape("Box");
+const editableBox = window.tiara.doc.features[0].id;
+let radius = document.querySelector('[data-param="radius"]');
+radius.value = "3";
+radius.dispatchEvent(new window.Event("change", { bubbles: true }));
+assert.equal(window.tiara.doc.features[0].params.radius, 3);
+assert.ok(window.tiara.volumes()[0] < 8000);
+press("z");
+assert.equal(window.tiara.doc.features[0].params?.radius, undefined);
+press("z", true);
+assert.equal(window.tiara.doc.features[0].params.radius, 3);
+let slider = document.querySelector('input[type=range][data-control="steps"]');
+slider.value = "6";
+slider.dispatchEvent(new window.Event("input", { bubbles: true }));
+assert.equal(
+  document.querySelector('input[type=range][data-control="steps"]'),
+  slider,
+  "Preview must not replace the active slider",
+);
+assert.equal(window.tiara.doc.features[0].params.steps, 6);
+slider.dispatchEvent(new window.Event("change", { bubbles: true }));
+let length = document.querySelector('[data-size="x"]');
+length.value = "35";
+length.dispatchEvent(new window.Event("change", { bubbles: true }));
+assert.ok(
+  Math.abs(
+    window.tiara.shapeBounds()[0].max[0] -
+      window.tiara.shapeBounds()[0].min[0] -
+      35,
+  ) < 1e-4,
+);
+document.querySelector("#shape-lock").click();
+assert.equal(document.querySelector('[data-param="radius"]').disabled, true);
+document.querySelector("#shape-lock").click();
+document.querySelector("#make-hole").click();
+assert.equal(window.tiara.doc.features[0].hole, true);
+document.querySelector("#make-solid").click();
+assert.equal(!!window.tiara.doc.features[0].hole, false);
+const radiusBubble = document.querySelector('[data-param="radius"]');
+radiusBubble
+  .closest(".property-track")
+  .querySelector('[type="range"]').getBoundingClientRect = () => ({
+  width: 200,
+});
+for (const [type, x] of [
+  ["pointerdown", 100],
+  ["pointermove", 120],
+  ["pointerup", 120],
+])
+  radiusBubble.dispatchEvent(
+    new window.MouseEvent(type, {
+      clientX: x,
+      button: 0,
+      bubbles: true,
+      cancelable: true,
+    }),
+  );
+assert.equal(window.tiara.doc.features[0].params.radius, 4);
+press("z");
+assert.equal(window.tiara.doc.features[0].params.radius, 3);
+const savedProperties = JSON.stringify(window.tiara.doc);
+window.tiara.load(savedProperties);
+select([editableBox]);
+assert.equal(Number(document.querySelector('[data-param="radius"]').value), 3);
+assert.equal(Number(document.querySelector('[data-param="steps"]').value), 6);
+console.log(
+  "PASS inspector radius, live steps, dimensions, lock, solid/hole, undo/redo, and serialized parameters",
+);
+
+const clickTool = (id) => document.getElementById(id).click();
+const clickTimeline = (id, kind = "sketch", twice = false) => {
+  const chip = document.querySelector(
+    `#tl-items [data-kind="${kind}"][data-id="${id}"]`,
+  );
+  assert.ok(chip);
+  chip.dispatchEvent(
+    new window.MouseEvent(twice ? "dblclick" : "click", { bubbles: true }),
+  );
+};
+const frame = { o: [30, 12, -7], u: [1, 0, 0], v: [0, 0, -1], n: [0, 1, 0] };
+const makeSketch = (id, y) => ({
+  id,
+  name: "Sketch" + id,
+  frame: { ...frame, o: [30, y, -7] },
+  hidden: false,
+  entities: [{ id: id + 10, type: "circle", c: [8, 0], r: 3 }],
+});
+const model = {
+  nextId: 100,
+  counters: { sketch: 2, extrude: 0, revolve: 0 },
+  workplane: frame,
+  features: [],
+  sketches: [makeSketch(1, 12), makeSketch(2, 32)],
+  timeline: [
+    { kind: "sketch", id: 1 },
+    { kind: "sketch", id: 2 },
+  ],
+};
+window.tiara.load(JSON.stringify(model));
+assert.equal(document.querySelector("#timeline").hidden, false);
+for (const id of [
+  "t-sketch",
+  "t-extrude",
+  "t-revolve",
+  "t-loft",
+  "t-text",
+  "t-project",
+  "t-hole",
+  "t-screw",
+])
+  assert.ok(document.getElementById(id).closest("#shape-toolbar"));
+assert.equal(document.querySelector("#advanced-toggle"), null);
+clickTimeline(1);
+clickTool("t-extrude");
+assert.equal(window.tiara.mode, "op");
+assert.equal(
+  document.querySelector("#d-ok").disabled,
+  false,
+  "Selected sketch provides its profile",
+);
+clickTool("d-ok");
+assert.equal(window.tiara.doc.features[0].type, "extrude");
+const extrudedId = window.tiara.doc.features[0].id;
+select([extrudedId]);
+key("ArrowRight");
+assert.equal(
+  window.tiara.doc.features[0].type,
+  "extrude",
+  "Moving must retain editable operations",
+);
+const movedBounds = JSON.stringify(window.tiara.shapeBounds());
+clickTimeline(extrudedId, "feature", true);
+assert.match(document.querySelector("#dialog h3").textContent, /EDIT/);
+const distance = document.querySelector("#d-dist");
+distance.value = "15";
+distance.dispatchEvent(new window.Event("input", { bubbles: true }));
+clickTool("d-ok");
+assert.equal(window.tiara.doc.features[0].distance, 15);
+assert.equal(window.tiara.doc.features[0].type, "extrude");
+assert.notEqual(JSON.stringify(window.tiara.shapeBounds()), movedBounds);
+assert.ok(window.tiara.doc.features[0].matrix);
+press("z");
+assert.notEqual(window.tiara.doc.features[0].distance, 15);
+press("z", true);
+assert.equal(window.tiara.doc.features[0].distance, 15);
+clickTimeline(1);
+clickTool("t-revolve");
+assert.equal(
+  document.querySelector("#d-ok").disabled,
+  false,
+  "Revolve supports an offset workplane",
+);
+assert.ok(["u", "v"].includes(document.querySelector("#d-axis").value));
+clickTool("d-ok");
+assert.equal(window.tiara.doc.features.at(-1).type, "revolve");
+assert.deepEqual(JSON.parse(JSON.stringify(window.tiara.stats().errors)), {});
+clickTimeline(1);
+clickTool("t-loft");
+clickTimeline(2);
+assert.equal(
+  document.querySelector("#d-ok").disabled,
+  false,
+  "Timeline picks second loft profile",
+);
+clickTool("d-ok");
+assert.equal(window.tiara.doc.features.at(-1).type, "loft");
+assert.deepEqual(JSON.parse(JSON.stringify(window.tiara.stats().errors)), {});
+clickTool("t-sketch");
+assert.equal(window.tiara.mode, "sketch");
+assert.deepEqual(
+  JSON.parse(JSON.stringify(window.tiara.doc.sketches.at(-1).frame)),
+  frame,
+);
+assert.ok(document.querySelector("#s-rect").closest("#shape-toolbar"));
+clickTool("s-rect");
+assert.equal(
+  document.querySelector("#s-rect").classList.contains("active"),
+  true,
+);
+clickTool("s-finish");
+assert.equal(window.tiara.mode, "idle");
+assert.equal(uncaughtErrors.length, 0);
+console.log(
+  "PASS restored timeline and top-bar tools create, move, re-edit, undo extrusions, revolve on offset planes, loft using timeline profiles, and sketch on the active workplane",
+);
+
+clickTimeline(1, "sketch", true);
+clickTool("s-finish");
+clickTool("t-extrude");
+assert.equal(
+  document.querySelector("#d-ok").disabled,
+  false,
+  "Finishing a sketch keeps it selected for the next operation",
+);
+clickTool("d-cancel");
+assert.equal(uncaughtErrors.length, 0);
+console.log(
+  "PASS numbered property knobs drag and undo, and Finish Sketch feeds the next modeling tool",
+);

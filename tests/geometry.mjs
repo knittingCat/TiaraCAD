@@ -180,3 +180,35 @@ assert.ok(
 console.log(
   "PASS geometric face center is independent of unequal triangle tessellation",
 );
+
+const sharpBox = shapeGeometry({ type: "shape", shape: "Box" });
+const roundedBox = shapeGeometry({
+  type: "shape",
+  shape: "Box",
+  params: { radius: 3, steps: 8 },
+});
+assert.ok(volume(roundedBox) < volume(sharpBox));
+for (const axis of ["x", "y", "z"])
+  assert.ok(
+    Math.abs(roundedBox.boundingBox.getSize(new three.Vector3())[axis] - 20) <
+      1e-5,
+  );
+const rough = shapeGeometry({
+    type: "shape",
+    shape: "Cylinder",
+    params: { steps: 6 },
+  }),
+  smooth = shapeGeometry({
+    type: "shape",
+    shape: "Cylinder",
+    params: { steps: 48 },
+  });
+assert.ok(smooth.attributes.position.count > rough.attributes.position.count);
+assert.ok(volume(smooth) > volume(rough));
+assert.ok(
+  volume(shapeGeometry({ type: "shape", shape: "Tube" })) <
+    volume(shapeGeometry({ type: "shape", shape: "Cylinder" })),
+);
+console.log(
+  "PASS radius rounds box geometry without changing bounds, steps changes actual mesh detail, and Tube has a bore",
+);

@@ -20,6 +20,7 @@ import { svgGeometry } from "./svg-import.js";
 import { mountCruise } from "./cruise.js";
 import { mountEditorChrome } from "./editor-chrome.js";
 import { decorateTools } from "./icons.js";
+import { createInspector } from "./inspector.js";
 import { mountLibrary } from "./library.js";
 
 const $ = (s) => document.querySelector(s);
@@ -31,16 +32,8 @@ const colors = [
   "#a27be5",
   "#ed87b4",
 ];
-export const SHAPES = [
-  "Box",
-  "Cylinder",
-  "Sphere",
-  "Cone",
-  "Roof",
-  "Wedge",
-  "Torus",
-  "Pyramid",
-];
+import { SHAPES, primitiveGeometry } from "./primitives.js";
+export { SHAPES };
 const clean = (g) => {
   const n = g.index ? g.toNonIndexed() : g;
   n.computeBoundingBox();
@@ -69,40 +62,7 @@ export function shapeGeometry(f) {
       g.setAttribute("normal", new THREE.Float32BufferAttribute(f.normals, 3));
     else g.computeVertexNormals();
   } else {
-    switch (f.shape) {
-      case "Cylinder":
-        g = new THREE.CylinderGeometry(10, 10, 20, 64);
-        break;
-      case "Sphere":
-        g = new THREE.SphereGeometry(10, 48, 32);
-        break;
-      case "Cone":
-        g = new THREE.ConeGeometry(10, 20, 64);
-        break;
-      case "Pyramid":
-        g = new THREE.ConeGeometry(14.142, 20, 4);
-        g.rotateY(Math.PI / 4);
-        break;
-      case "Torus":
-        g = new THREE.TorusGeometry(7, 3, 24, 64);
-        g.rotateX(Math.PI / 2);
-        break;
-      case "Roof":
-      case "Wedge": {
-        const s = new THREE.Shape();
-        s.moveTo(-10, -10);
-        s.lineTo(10, -10);
-        s.lineTo(f.shape === "Roof" ? 0 : -10, 10);
-        s.closePath();
-        g = new THREE.ExtrudeGeometry(s, { depth: 20, bevelEnabled: false });
-        g.translate(0, 0, -10);
-        break;
-      }
-      default:
-        g = new THREE.BoxGeometry(20, 20, 20);
-    }
-    g.computeBoundingBox();
-    g.translate(0, -g.boundingBox.min.y, 0);
+    g = primitiveGeometry(f);
   }
   if (f.matrix) {
     const matrix = new THREE.Matrix4().fromArray(f.matrix);
@@ -235,12 +195,7 @@ export function mountStudio(api) {
     api.rebuild();
   }
   function editable(items) {
-    // Capture the evaluated shape so transformations include legacy cuts and imports.
-    for (const { f, m } of items)
-      if (!["shape", "solid"].includes(f.type)) {
-        Object.assign(f, { type: "solid", ...serializeGeometry(m.geometry) });
-        delete f.matrix;
-      }
+    // Keep sketch operations parametric; the engine applies their transform.
     return items;
   }
   function requireItems(n = 1) {
@@ -318,11 +273,23 @@ export function mountStudio(api) {
     Torus:
       '<ellipse cx="18" cy="30" rx="19" ry="13"/><ellipse cx="18" cy="27" rx="8" ry="4" fill="#fff"/>',
     Pyramid: '<path d="m18 6 19 39-20 10L0 44Z"/>',
+    Tube: '<path d="M0 18v26c0 12 36 12 36 0V18Z"/><ellipse cx="18" cy="18" rx="18" ry="9"/><ellipse cx="18" cy="18" rx="10" ry="4" fill="white"/>',
+    "Half Sphere": '<path d="M0 40a18 25 0 0 1 36 0Z"/>',
+    "Round Roof": '<path d="M0 42V26a16 16 0 0 1 32 0v16Z"/>',
+    Polygon:
+      '<path d="m0 18 18-9 18 9v24l-18 9L0 42Z"/><path d="m0 18 18 9 18-9M18 27v24" fill="none"/>',
+    Star: '<path d="m18 7 5 14 15 1-12 10 4 15-12-9-13 9 5-15L-2 22l15-1Z"/>',
+    Heart: '<path d="M18 49C-16 27 3 6 18 20c15-14 34 7 0 29Z"/>',
+    Diamond:
+      '<path d="m18 7 20 22-20 23L-2 29Z"/><path d="m-2 29 20 5 20-5M18 7v45" fill="none"/>',
+    Paraboloid:
+      '<path d="M0 12c0 24 9 39 18 39s18-15 18-39Z"/><ellipse cx="18" cy="12" rx="18" ry="7"/>',
+    Capsule: '<rect x="5" y="7" width="26" height="46" rx="13"/>',
   };
   $("#shape-palette").innerHTML =
     SHAPES.map(
       (s, i) =>
-        `<button class="shape-card" draggable="true" data-shape="${s}" title="Choose ${s.toLowerCase()}, then click the workplane to place it"><svg viewBox="-10 0 56 64" style="color:${colors[i % colors.length]}"><g fill="currentColor" stroke="rgba(0,0,0,.15)" stroke-width="1.5" stroke-linejoin="round">${icons[s]}</g></svg><span>${s}</span></button>`,
+        `<button class="shape-card" draggable="true" data-shape="${s}" title="Choose ${s.toLowerCase()}, then click the workplane to place it"><svg viewBox="-10 0 56 64" style="color:${colors[i % colors.length]}"><g fill="currentColor" stroke="rgba(0,0,0,.15)" stroke-width="1.5" stroke-linejoin="round">${icons[s] || icons.Sphere}</g></svg><span>${s}</span></button>`,
     ).join("") +
     '<p class="palette-tip">Choose a shape, move its ghost, then click to place.<br>Escape cancels.</p><label class="snap-control">Snap grid<select id="shape-snap"><option value="1">1 mm</option><option value="0.5">0.5 mm</option><option value="0.1">0.1 mm</option><option value="5">5 mm</option></select></label>';
   try {
@@ -434,9 +401,7 @@ export function mountStudio(api) {
       api.flash("Could not import SVG: " + e.message);
     }
   };
-  $("#advanced-toggle").onclick = () => {
-    $("#toolbar").hidden = !$("#toolbar").hidden;
-  };
+
   function dialog(title, content, apply) {
     const d = $("#tool-dialog");
     d.innerHTML = `<form><button type="button" class="close-dialog" aria-label="Close">✕</button><h2>${title}</h2>${content}<p class="tool-error" role="alert"></p><div class="dialog-actions"><button type="button" class="cancel">Cancel</button><button type="submit" class="primary">Apply</button></div></form>`;
@@ -1119,10 +1084,38 @@ export function mountStudio(api) {
       }
     }
   });
+  let editingProperties = false;
+  const inspector = createInspector($("#shape-inspector"), {
+    property: (action) => shortcuts.property(action),
+    editFeature: api.editFeature
+      ? (id) => {
+          cancelWorkspaceTools();
+          api.editFeature(id);
+        }
+      : null,
+  });
+  function cancelWorkspaceTools() {
+    placement.cancel();
+    objectTools.cancel();
+    alignTool.cancel();
+    pivotTool.cancelPicking();
+    cruiseTool.cancel();
+    shortcuts.cancel();
+    pickingPlane = false;
+    $("#workplane-tool").classList.remove("active");
+  }
+  document.addEventListener(
+    "click",
+    (event) => {
+      if (event.target.closest(".modeling-actions button, #tl-items .tl-chip"))
+        cancelWorkspaceTools();
+    },
+    true,
+  );
   function update() {
     const items = selected(),
       panel = $("#shape-inspector");
-    panel.hidden = !items.length;
+    panel.hidden = !items.length || api.getMode() !== "idle";
     outline.visible = false;
     handles.hidden = !items.length;
     const available = [...api.getMeshes().values()].filter(
@@ -1142,58 +1135,50 @@ export function mountStudio(api) {
     if (!items.length) return;
     const box = boxOf(items);
     outline.box.copy(box);
-    if (gesture) return;
+    if (gesture || editingProperties) return;
     const size = box.getSize(new THREE.Vector3());
-    panel.innerHTML = `<h3>${items.length === 1 ? (items[0].f.children ? "Group" : items[0].f.shape || "Shape") : `${items.length} shapes`}</h3><label>Color<input id="shape-color" type="color" value="${items[0].f.color || colors[0]}"></label><div class="dimension-fields">${[
-      ["x", "Width"],
-      ["z", "Depth"],
-      ["y", "Height"],
-    ]
-      .map(
-        ([axis, label]) =>
-          `<label>${label}<input data-size="${axis}" type="number" min="0.01" step="any" value="${size[axis].toFixed(2)}" aria-label="${label} in mm"></label>`,
-      )
-      .join(
-        "",
-      )}</div><div class="shape-properties"><button id="make-solid">Solid</button><button id="make-hole">Hole</button><button id="shape-lock">${items.some((x) => x.f.locked) ? "Unlock" : "Lock"}</button></div><small>Dimensions in mm · drag handles to resize</small>`;
-    $("#make-solid").onclick = () => shortcuts.property("solid");
-    $("#make-hole").onclick = () => shortcuts.property("hole");
-    $("#shape-lock").onclick = () => shortcuts.property("lock");
-    panel
-      .querySelectorAll("[data-size]")
-      .forEach((input) => (input.disabled = items.some((x) => x.f.locked)));
-    $("#shape-color").oninput = (e) => {
-      items.forEach((x) => (x.f.color = e.target.value));
+    const originals = items.map(({ f }) => ({
+      f,
+      matrix: f.matrix ? f.matrix.slice() : new THREE.Matrix4().toArray(),
+    }));
+    function change(apply, commit) {
+      editingProperties = true;
+      apply();
       api.rebuild();
-    };
-    $("#shape-color").onchange = finish;
-    panel.querySelectorAll("[data-size]").forEach(
-      (input) =>
-        (input.onchange = () => {
-          const value = Number(input.value),
-            axis = input.dataset.size;
-          if (!(value > 0) || !Number.isFinite(value)) {
-            update();
-            return;
-          }
-          editable(items);
+      if (commit) {
+        editingProperties = false;
+        finish();
+      }
+    }
+    inspector.render(items, size, {
+      color: (value, commit) =>
+        change(() => items.forEach(({ f }) => (f.color = value)), commit),
+      parameter: (key, value, commit) =>
+        change(() => {
+          const f = items[0].f;
+          f.params = { ...f.params, [key]: value };
+        }, commit),
+      resize: (axis, value, commit) =>
+        change(() => {
           const scale = new THREE.Vector3(1, 1, 1);
           scale[axis] = value / size[axis];
           const center = box.getCenter(new THREE.Vector3());
           center.y = box.min.y;
-          transform(
-            items,
-            new THREE.Matrix4()
-              .makeTranslation(...center)
-              .multiply(new THREE.Matrix4().makeScale(...scale))
-              .multiply(
-                new THREE.Matrix4().makeTranslation(...center.clone().negate()),
-              ),
-          );
-          finish();
-        }),
-    );
+          const delta = new THREE.Matrix4()
+            .makeTranslation(...center)
+            .multiply(new THREE.Matrix4().makeScale(...scale))
+            .multiply(
+              new THREE.Matrix4().makeTranslation(...center.clone().negate()),
+            );
+          for (const { f, matrix } of originals)
+            f.matrix = delta
+              .clone()
+              .multiply(new THREE.Matrix4().fromArray(matrix))
+              .toArray();
+        }, commit),
+    });
   }
+
   function projectPoint(point) {
     const p = point.clone().project(camera),
       rect = canvas.getBoundingClientRect();
@@ -1205,7 +1190,7 @@ export function mountStudio(api) {
   }
   const handleRay = new THREE.Raycaster();
   function positionHandles() {
-    if (alignTool.active || cruiseTool.active) {
+    if (api.getMode() !== "idle" || alignTool.active || cruiseTool.active) {
       handles.hidden = true;
       requestAnimationFrame(positionHandles);
       return;
@@ -1340,7 +1325,17 @@ export function mountStudio(api) {
     } else handles.hidden = true;
     requestAnimationFrame(positionHandles);
   }
-  window.addEventListener("tiara-selection", update);
+  let inspectorSelection = "";
+  window.addEventListener("tiara-selection", () => {
+    const key = api.ids().join(",");
+    if (key !== inspectorSelection) editingProperties = false;
+    inspectorSelection = key;
+    update();
+  });
+  window.addEventListener("tiara-mode", () => {
+    editingProperties = false;
+    update();
+  });
   window.addEventListener("tiara-change", () => {
     update();
     const saved = api.getDoc().workplane || frameFromNormal([0, 1, 0]);

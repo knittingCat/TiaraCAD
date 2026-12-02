@@ -173,6 +173,7 @@ function resolveProfiles(f) {
 // which is true for the origin planes that contain it.
 const WORLD_AXES = { x: [1, 0, 0], y: [0, 1, 0], z: [0, 0, 1] };
 function axisFor(sk, ax) {
+  if (ax.kind === 'u' || ax.kind === 'v') return {a:[0,0], d:ax.kind === 'u' ? [1,0] : [0,1]};
   const dir = WORLD_AXES[ax.kind] || WORLD_AXES.y;
   const f = sk.frame;
   const dot = (a) => a[0] * dir[0] + a[1] * dir[1] + a[2] * dir[2];
@@ -181,7 +182,7 @@ function axisFor(sk, ax) {
   }
   return { a: [0, 0], d: [dot(f.u), dot(f.v)] };
 }
-const validAxes = (sk) => ['y', 'x', 'z'].filter((k) => { try { axisFor(sk, { kind: k }); return true; } catch { return false; } });
+const validAxes = (sk) => ['v', 'u', 'y', 'x', 'z'].filter((k) => { try { axisFor(sk, { kind: k }); return true; } catch { return false; } });
 
 // These features erase material from existing bodies instead of making a body of their own:
 // an extrude or text with a negative distance, a hole, and a loft set to Difference.
@@ -215,6 +216,13 @@ function importGeometry(f) {
 }
 
 function featureGeometry(f, boxes = []) {
+  const g = baseFeatureGeometry(f, boxes);
+  if (!f.matrix || ['shape', 'solid'].includes(f.type)) return g;
+  const transformed = shapeGeometry({type:'solid', positions:Array.from(g.attributes.position.array), normals:Array.from(g.attributes.normal.array), matrix:f.matrix});
+  g.dispose();
+  return transformed;
+}
+function baseFeatureGeometry(f, boxes = []) {
   if (f.type === 'shape' || f.type === 'solid') return shapeGeometry(f);
   if (f.type === 'import') return importGeometry(f);
   if (f.type === 'screw') return screwGeometry(f.frame, f.center, f);
@@ -495,6 +503,7 @@ let op = null;
 
 function setMode(m) {
   mode = m;
+  window.dispatchEvent(new Event('tiara-mode'));
   document.body.classList.toggle('mode-sketch', m === 'sketch');
   document.body.classList.toggle('mode-solid', m !== 'sketch');
   $('#tab-label').textContent = m === 'sketch' ? 'SKETCH' : 'SOLID';
@@ -572,6 +581,7 @@ let pendingFrame = null;
 
 function finishSketch() {
   if (mode !== 'sketch') return;
+  const finished = S;
   cancelDrawing();
   selEnts.clear();
   if (!S.entities.length) {
@@ -579,6 +589,8 @@ function finishSketch() {
     doc.timeline = doc.timeline.filter((t) => !(t.kind === 'sketch' && t.id === S.id));
   }
   S = null;
+  selFeatures.clear();
+  selected = finished.entities.length ? {kind:'sketch',id:finished.id} : null;
   setMode('idle');
   $('#status-msg').textContent = 'Ready';
   $('#status-pos').textContent = '';
@@ -586,7 +598,7 @@ function finishSketch() {
 }
 
 function syncSketchToolbar() {
-  document.querySelectorAll('.sketch-tools [data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
+  document.querySelectorAll('[data-tool]').forEach((b) => b.classList.toggle('active', b.dataset.tool === tool));
   $('#s-construction').classList.toggle('active', drawConstruction);
   $('#s-snap').classList.toggle('active', snapGrid);
   setNavigation();
@@ -915,8 +927,9 @@ let proj = null; // { srcId, face: { frame, geometry, tri } | null }
 
 function topFace() {
   let best = null;
-  for (const m of bodyMeshes.values()) {
-    if (!m.visible) continue;
+  const targets = selFeatures.size ? [...selFeatures] : selected?.kind === 'feature' ? [selected.id] : [];
+  for (const [id,m] of bodyMeshes) {
+    if (!m.visible || targets.length && !targets.includes(id)) continue;
     const g = m.geometry, p = g.attributes.position.array, planar = g.userData.planar;
     for (let t = 0; t < p.length / 9; t++) {
       if (planar && !planar[t]) continue;
@@ -1037,6 +1050,7 @@ function openPlace(type, feature) {
     const m = bodyMeshes.get(feature.id);
     if (m) m.visible = false;
   }
+  if(type === 'text' && !feature) pl.face = {frame:structuredClone(doc.workplane || frameFromNormal([0,1,0]))};
   setMode('place');
   renderPlaceDialog();
   updatePlacePreview();
@@ -1113,7 +1127,7 @@ function updatePlacePreview() {
     if (pl.face.geometry) gTemp.add(faceHighlight(pl.face.geometry, pl.face.tri).mesh);
     try {
       const boxes = [...bodyMeshes.values()].filter((m) => m.visible).map((m) => m.geometry.boundingBox);
-      const f = placeFields();
+      const f = { ...placeFields(), matrix:pl.editing ? featureById(pl.editing)?.matrix : undefined };
       const geometry = featureGeometry(f, boxes);
       const cut = isCut(f);
       gTemp.add(new THREE.Mesh(geometry, cut ? cutPreviewMat : previewMat));
@@ -1174,6 +1188,7 @@ function applyPlace() {
     doc.timeline.push({ kind: 'feature', id: f.id });
   }
   selected = { kind: 'feature', id: f.id };
+  selFeatures.clear();
   pl = null;
   gTemp.clear();
   $('#dialog').hidden = true;
@@ -1209,8 +1224,24 @@ function hoverClear() {
 const previewMat = new THREE.MeshStandardMaterial({ color: 0x4aa3ff, transparent: true, opacity: 0.6, side: THREE.DoubleSide });
 const cutPreviewMat = new THREE.MeshStandardMaterial({ color: 0xe5484d, transparent: true, opacity: 0.55, side: THREE.DoubleSide });
 
+function profileReferences(sk) {
+  const refs=[];
+  for (const prof of sketchProfiles.get(sk.id) || []) {
+    const v2 = pts => pts.map(p => new THREE.Vector2(...p));
+    const vertices = [...prof.outer.pts, ...prof.holes.flatMap(h => h.pts)];
+    const triangles = THREE.ShapeUtils.triangulateShape(v2(prof.outer.pts), prof.holes.map(h => v2(h.pts)));
+    if (triangles.length) {
+      const p = [0,0];
+      for (const i of triangles[0]) {p[0] += vertices[i][0]/3;p[1] += vertices[i][1]/3;}
+      refs.push({s:sk.id,p});
+    }
+  }
+  return refs;
+}
+
 function openOp(type, feature) {
   if (mode !== 'idle') return;
+  if (!feature && !doc.sketches.length) return flash('Create a sketch with a closed profile first, using Create Sketch on the workplane.');
   const fieldsOf = (src) => (type === 'extrude' ? { distance: src.distance, symmetric: src.symmetric } : type === 'loft' ? { op: src.op } : { angle: src.angle, axis: src.axis });
   op = { type, sel: [], editing: null, error: '', ...fieldsOf({ distance: defaultLength(), symmetric: false, op: 'fill', angle: 360, axis: { kind: 'y' } }) };
   if (feature) {
@@ -1219,6 +1250,10 @@ function openOp(type, feature) {
     Object.assign(op, JSON.parse(JSON.stringify(fieldsOf(feature))));
     const m = bodyMeshes.get(feature.id);
     if (m) m.visible = false;
+  }
+  if (!feature) {
+    const source = selected?.kind === 'sketch' ? sketchById(selected.id) : null;
+    if (source) op.sel = type === 'loft' ? profileReferences(source).slice(0,1) : profileReferences(source);
   }
   setMode('op');
   rebuildSketches();
@@ -1254,6 +1289,7 @@ function applyOp() {
     }
   }
   selected = { kind: 'feature', id: f.id };
+  selFeatures.clear();
   op = null;
   gTemp.clear();
   $('#dialog').hidden = true;
@@ -1272,7 +1308,7 @@ function renderDialog() {
       <select id="d-dir"><option value="one"${op.symmetric ? '' : ' selected'}>One side</option><option value="sym"${op.symmetric ? ' selected' : ''}>Symmetric</option></select>
       <label>Operation</label><span class="val" id="d-opname">New Body</span>`,
     revolve: () => `
-      <label>Axis</label><select id="d-axis">${['x', 'y', 'z'].map((k) => `<option value="${k}"${op.axis.kind === k ? ' selected' : ''}>${k.toUpperCase()} axis</option>`).join('')}</select>
+      <label>Axis</label><select id="d-axis">${['u', 'v', 'x', 'y', 'z'].map((k) => `<option value="${k}"${op.axis.kind === k ? ' selected' : ''}>${k === "u" || k === "v" ? "Sketch " + k.toUpperCase() : "World " + k.toUpperCase()} axis</option>`).join('')}</select>
       <label>Angle</label><input id="d-angle" type="number" step="any" min="0" max="360" value="${op.angle}">
       <label>Operation</label><span class="val">New Body</span>`,
     loft: () => `
@@ -1326,7 +1362,7 @@ function updatePreview() {
   }
   if (op.sel.length && !(op.type === 'loft' && op.sel.length !== 2)) {
     try {
-      const f = { type: op.type, profiles: op.sel, distance: op.distance, symmetric: op.symmetric, angle: op.angle, axis: op.axis, op: op.op };
+      const f = { matrix: op.editing ? featureById(op.editing)?.matrix : undefined, type: op.type, profiles: op.sel, distance: op.distance, symmetric: op.symmetric, angle: op.angle, axis: op.axis, op: op.op };
       const geometry = featureGeometry(f);
       const cut = isCut(f);
       gTemp.add(new THREE.Mesh(geometry, cut ? cutPreviewMat : previewMat));
@@ -1413,9 +1449,9 @@ function renderTimeline() {
     const item = t.kind === 'sketch' ? sketchById(t.id) : featureById(t.id);
     if (!item) return '';
     const type = t.kind === 'sketch' ? 'sketch' : item.type;
-    const sel = selected && selected.kind === t.kind && selected.id === t.id;
+    const sel = t.kind === 'feature' && selFeatures.has(t.id) || selected && selected.kind === t.kind && selected.id === t.id;
     const err = t.kind === 'feature' && featureErrors.has(t.id);
-    return `<button class="tl-chip${sel ? ' sel' : ''}${err ? ' err' : ''}" data-kind="${t.kind}" data-id="${t.id}"><i class="${type}"></i>${esc(item.name)}</button>`;
+    return `<button class="tl-chip${sel ? ' sel' : ''}${err ? ' err' : ''}" title="${esc(featureErrors.get(t.id) || (t.kind === 'sketch' || !['shape','solid','import'].includes(type) ? 'Double-click to edit ' + item.name : 'Select ' + item.name))}" data-kind="${t.kind}" data-id="${t.id}"><i class="${type}"></i>${esc(item.name)}</button>`;
   }).join('');
 }
 
@@ -1475,7 +1511,18 @@ $('#tree').addEventListener('dblclick', (ev) => {
 });
 $('#tl-items').addEventListener('click', (ev) => {
   const el = ev.target.closest('[data-id]');
-  if (el) select(el.dataset.kind, Number(el.dataset.id));
+  if (!el) return;
+  const id=Number(el.dataset.id);
+  if (mode === 'idle') select(el.dataset.kind, id, ev.shiftKey);
+  else if(mode === 'op' && el.dataset.kind === 'sketch') {
+    const refs=profileReferences(sketchById(id));
+    if(op.sel.some(r=>r.s===id)) op.sel=op.sel.filter(r=>r.s!==id);
+    else if(op.type==='loft') op.sel=[...op.sel, ...refs.slice(0,1)].slice(-2);
+    else op.sel=op.type==='revolve' ? refs : [...op.sel,...refs];
+    updatePreview();refreshProfileStyles();
+  } else if(mode === 'project' && el.dataset.kind === 'sketch') {
+    proj.srcId=id;$('#p-sk').value=String(id);updateProjectPreview();
+  }
 });
 $('#tl-items').addEventListener('dblclick', (ev) => {
   const el = ev.target.closest('[data-id]');
@@ -1579,7 +1626,13 @@ canvas.addEventListener('pointermove', (ev) => {
 });
 canvas.addEventListener('pointerleave', () => { hideDim(); snapMarker.visible = false; });
 
-$('#t-sketch').onclick = () => (mode === 'pickPlane' ? (hoverClear(), setMode('idle')) : enterPickPlane());
+$('#t-sketch').onclick = (event) => {
+  if (mode !== 'idle') return;
+  if (selected?.kind === 'sketch') return startSketch(sketchById(selected.id));
+  if (event?.shiftKey) return enterPickPlane();
+  pendingFrame = structuredClone(doc.workplane || frameFromNormal([0,1,0]));
+  startSketch(null);
+};
 $('#t-extrude').onclick = () => openOp('extrude');
 $('#t-revolve').onclick = () => openOp('revolve');
 $('#t-project').onclick = () => (mode === 'project' ? cancelProject() : openProject());
@@ -1588,7 +1641,7 @@ $('#t-loft').onclick = () => openOp('loft');
 $('#t-hole').onclick = () => openPlace('hole');
 $('#t-screw').onclick = () => openPlace('screw');
 $('#t-text').onclick = () => openPlace('text');
-document.querySelectorAll('.sketch-tools [data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
+document.querySelectorAll('[data-tool]').forEach((b) => (b.onclick = () => setTool(b.dataset.tool)));
 $('#s-construction').onclick = toggleConstruction;
 $('#s-delete').onclick = deleteSelectedEntities;
 $('#s-snap').onclick = toggleSnap;
@@ -1982,6 +2035,7 @@ window.tiara = {
 };
 
 mountStudio({ THREE, scene, camera, controls, canvas, ground, raycaster,
+  editFeature: id => editItem('feature', id),
   getDoc: () => doc, getMeshes: () => bodyMeshes, getMode: () => mode,
   ids: () => selFeatures.size ? [...selFeatures] : selected?.kind === 'feature' ? [selected.id] : [],
   select: ids => { selFeatures.clear(); ids.forEach(id => selFeatures.add(id)); selected = ids.length ? {kind:'feature', id:ids[0]} : null; refreshSelectionHighlight(); renderTree(); renderTimeline(); },
