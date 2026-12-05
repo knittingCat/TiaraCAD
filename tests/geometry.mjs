@@ -288,3 +288,27 @@ assert.throws(() => stlGeometry(truncated), /truncated/);
 console.log(
   "PASS ASCII and binary STL (including solid-prefixed binary), Z-up conversion, normals, volume, and malformed-file validation",
 );
+
+const guideModule = await cache.get(root + "/js/rotation-guides.js");
+const { ROTATION_AXES, rotationPoint, rotationArc } = guideModule.namespace;
+for (const { axis } of ROTATION_AXES) {
+  const normal = new three.Vector3();
+  normal[axis] = 1;
+  const start = rotationPoint(axis, new three.Vector3(), 1, 0),
+    expected = start.clone().applyAxisAngle(normal, 0.7),
+    actual = rotationPoint(axis, new three.Vector3(), 1, 0.7);
+  assert.ok(
+    actual.distanceTo(expected) < 1e-10,
+    `${axis} arrow follows positive rotation`,
+  );
+  const points = rotationArc(axis, new three.Vector3(2, 3, 4), 9);
+  assert.equal(points.length, 81);
+  assert.ok(
+    points.every(
+      (p) => Math.abs(p.distanceTo(new three.Vector3(2, 3, 4)) - 9) < 1e-9,
+    ),
+  );
+}
+console.log(
+  "PASS every direction arrow follows the same positive rotation as the transformation engine",
+);

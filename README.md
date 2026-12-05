@@ -127,3 +127,9 @@ Live Firebase verification also confirmed email account creation, owner cloud sa
 ## Rounded box source
 
 `public/vendor/RoundedBoxGeometry.js` is vendored from [Three.js r170](https://github.com/mrdoob/three.js/blob/r170/examples/jsm/geometries/RoundedBoxGeometry.js), matching the bundled renderer. It uses the existing [Three.js MIT license](public/vendor/three-LICENSE). The STL importer also vendors the matching [Three.js r170 STLLoader](https://github.com/mrdoob/three.js/blob/r170/examples/jsm/loaders/STLLoader.js) under that license. These add no npm runtime dependencies.
+
+## Tutorial and rotation directions
+
+Choose **Learn TiaraCAD** on the design-library homepage, or open `/tutorial/` locally and [the hosted tutorial](https://tkstools.web.app/tiaracad/tutorial/) on TKS Tools. It includes an independent 3D axis/rotation practice scene, eight lessons for building an arch, shortcuts, and device-local lesson checkmarks. The demo never changes saved designs and includes readable controls when WebGL is unavailable.
+
+Rotation handles now carry colored X/Y/Z badges and miniature projected arcs. Hover or focus a handle to see its full axis plane, dashed axis line, and positive-direction arrow. Drag either way: the live sweep and signed angle show the actual turn. Pivot rotation shows all three labeled arcs around the reference object. Arrow keys on a focused rotation handle turn by ±1°; Shift changes that to ±45°. These rotations support undo. Handle positions refresh on selection and interaction even when animation frames are paused.
