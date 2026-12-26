@@ -1,8 +1,8 @@
 :root {
   --text: #27324b;
   --muted: #788398;
-  --accent: #7455d8;
-  --accent-bg: #eee8ff;
+  --accent: #f26a1b;
+  --accent-bg: #ffeedd;
   --panel: #fff;
   --line: #e5e9f0;
   --bg: #f6f8fc;
@@ -34,12 +34,12 @@ button {
     box-shadow 0.15s;
 }
 button:hover {
-  background: #f0ecfc;
+  background: #fff0e3;
 }
 button:focus-visible,
 input:focus-visible,
 select:focus-visible {
-  outline: 3px solid #a18be4;
+  outline: 3px solid #ff9a4d;
   outline-offset: 2px;
 }
 button:disabled {
@@ -52,7 +52,7 @@ button:disabled {
   border-color: var(--accent) !important;
 }
 .primary:hover {
-  background: #6240c7 !important;
+  background: #d9570c !important;
 }
 [hidden],
 #toolbar[hidden],
@@ -71,7 +71,7 @@ button:disabled {
   display: flex;
   align-items: center;
   gap: 10px;
-  color: #43316c;
+  color: #5a2a0a;
   font-size: 21px;
   font-weight: 750;
   letter-spacing: -0.6px;
@@ -90,7 +90,7 @@ button:disabled {
   padding: 8px 10px;
 }
 #appbar button:hover {
-  background: #f0ecfc;
+  background: #fff0e3;
 }
 #appbar .sep {
   background: var(--line);
@@ -224,7 +224,7 @@ button:disabled {
   cursor: grab;
 }
 .shape-card:hover {
-  box-shadow: 0 5px 15px #3a255d15;
+  box-shadow: 0 5px 15px #5a2a0a15;
   transform: translateY(-2px);
 }
 .shape-card svg {
@@ -301,7 +301,7 @@ button:disabled {
 }
 #dialog h3 {
   border-radius: 15px 15px 0 0;
-  background: #7455d8;
+  background: #f26a1b;
   padding: 12px;
   font-size: 13px;
 }
@@ -574,8 +574,8 @@ body:has(#home-page:not([hidden])) #appbar > *:not(.logo):not(#account-button) {
 }
 body:has(#home-page:not([hidden])) #account-button {
   margin-left: auto;
-  background: #f0ebff;
-  color: #6c4ac4;
+  background: #fff0e3;
+  color: #e0610f;
 }
 #home-page {
   position: fixed;
@@ -595,7 +595,7 @@ body:has(#home-page:not([hidden])) #account-button {
   align-items: center;
   gap: 30px;
   border-radius: 28px;
-  background: #efeaff;
+  background: #fff0e3;
   padding: 44px 48px;
   overflow: hidden;
 }
@@ -603,18 +603,18 @@ body:has(#home-page:not([hidden])) #account-button {
   font-size: 11px;
   font-weight: 700;
   letter-spacing: 1.5px;
-  color: #8673ad;
+  color: #a07a5a;
 }
 .home-intro h1 {
   font-size: 44px;
   letter-spacing: -2px;
   line-height: 1.12;
-  color: #382858;
+  color: #5a2a0a;
   margin: 16px 0;
 }
 .home-intro p {
   font-size: 16px;
-  color: #827295;
+  color: #a07a5a;
   margin-bottom: 26px;
 }
 .home-intro button {
@@ -633,8 +633,8 @@ body:has(#home-page:not([hidden])) #account-button {
   left: 10px;
   top: 60px;
   background:
-    repeating-linear-gradient(0deg, transparent 0 19px, #b6a4de55 20px),
-    repeating-linear-gradient(90deg, transparent 0 19px, #b6a4de55 20px);
+    repeating-linear-gradient(0deg, transparent 0 19px, #f5b88a55 20px),
+    repeating-linear-gradient(90deg, transparent 0 19px, #f5b88a55 20px);
   transform: rotate(-22deg) skew(25deg);
   border-radius: 8px;
 }
@@ -642,14 +642,14 @@ body:has(#home-page:not([hidden])) #account-button {
   position: absolute;
   width: 105px;
   height: 105px;
-  background: #8a6be7;
+  background: #ff9a4d;
   top: 55px;
   left: 116px;
   transform: skewY(-18deg);
   border-radius: 5px;
   box-shadow:
-    17px 12px 0 #6140b8,
-    20px 30px 20px #58467922;
+    17px 12px 0 #d9570c,
+    20px 30px 20px #7a4a2522;
 }
 .art-cube:before {
   content: "";
@@ -658,7 +658,7 @@ body:has(#home-page:not([hidden])) #account-button {
   left: 9px;
   width: 105px;
   height: 27px;
-  background: #aa8cf8;
+  background: #ff9a4d;
   transform: skewX(-35deg);
   border-radius: 4px;
 }
@@ -694,7 +694,7 @@ body:has(#home-page:not([hidden])) #account-button {
   bottom: -18px;
   left: 40px;
   font-size: 12px;
-  color: #9584b2;
+  color: #a07a5a;
 }
 .library-heading {
   display: flex;
@@ -741,7 +741,7 @@ body:has(#home-page:not([hidden])) #account-button {
 }
 .design-thumb {
   height: 180px;
-  background: linear-gradient(135deg, #edf1fc, #e7e1fa);
+  background: linear-gradient(135deg, #edf1fc, #fbdcc4);
   display: flex;
   justify-content: center;
   align-items: center;
@@ -781,7 +781,7 @@ body:has(#home-page:not([hidden])) #account-button {
 .library-empty {
   grid-column: 1/-1;
   padding: 32px;
-  border: 1px dashed #d8d1e9;
+  border: 1px dashed #fbdcc4;
   border-radius: 18px;
   text-align: center;
   color: var(--muted);

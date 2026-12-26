@@ -448,6 +448,8 @@ export function mountShortcuts(api) {
         return;
       const key = e.key.toLowerCase(),
         mod = e.ctrlKey || e.metaKey;
+      // the CAD editor has its own single-key shortcuts (S sketch, E extrude, R rotate...)
+      if (document.body.dataset.ui === "cad" && !mod) return;
       let action;
       if (mod) {
         action = {

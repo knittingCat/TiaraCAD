@@ -220,7 +220,7 @@ export function computeProfiles(entities) {
     holeCandidates.push({ loop, area });
   }
   const segs = entities
-    .filter((e) => e.type === 'line' && !e.construction && Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]) > EPS)
+    .filter((e) => e.type === 'line' && !e.construction && !e.noFill && Math.hypot(e.b[0] - e.a[0], e.b[1] - e.a[1]) > EPS)
     .map((e) => [e.a, e.b]);
   if (segs.length >= 3) {
     const { faces, outers } = lineFaces(segs);
@@ -334,80 +334,223 @@ export function extrudeGeometry(items, z0, h) {
   return b.geometry();
 }
 
-// axis: { a:[x,y], d:[dx,dy] } in sketch coordinates (d is normalized here).
+// Revolves profiles about an axis in 3D: axis = { point: [x, y, z], dir: [x, y, z] } in world coordinates.
+// The axis must be parallel to each profile's plane (it may sit off the plane, e.g. a screw's own axis).
 export function revolveGeometry(items, axis, angleDeg) {
   if (!(angleDeg > EPS)) throw new Error('Angle must be greater than zero');
   const full = angleDeg >= 360 - 1e-9;
-  const angle = Math.min(angleDeg, 360) * (Math.PI / 180);
-  const [dx, dy] = norm2(axis.d);
-  if (dx === 0 && dy === 0) throw new Error('Axis has no length');
-  const b = new Builder();
+  const angle = (Math.min(angleDeg, 360) * Math.PI) / 180;
+  const D = new THREE.Vector3(...axis.dir).normalize();
+  const A = new THREE.Vector3(...axis.point);
   const steps = Math.max(6, Math.ceil((angle / (Math.PI * 2)) * 96));
+  const bld = new Builder();
+  const rotDir = (v, t) => v.clone().applyAxisAngle(D, t);
+  const rotPoint = (p, t) => rotDir(p.clone().sub(A), t).add(A);
+  const unitOr = (v, fallback) => (v.lengthSq() > 1e-18 ? v.normalize() : fallback.clone());
 
   for (const { profile, frame } of items) {
-    // to (s, rr): s along axis, rr signed distance from axis
-    const toSR = (p) => {
-      const qx = p[0] - axis.a[0], qy = p[1] - axis.a[1];
-      return [qx * dx + qy * dy, dx * qy - dy * qx];
+    const n = new THREE.Vector3(...frame.n);
+    if (Math.abs(D.dot(n)) > 1e-6) throw new Error('The axis must be parallel to the profile. Choose another axis.');
+    const pt = (x, y) => new THREE.Vector3(...toWorld(frame, x, y));
+    const loops = [profile.outer, ...profile.holes];
+    const sides = loops.flatMap((L) => L.pts.map(([x, y]) => new THREE.Vector3().crossVectors(D, pt(x, y).sub(A)).dot(n)));
+    const hi = Math.max(...sides), lo = Math.min(...sides);
+    if (hi > 1e-5 && lo < -1e-5) throw new Error('The axis runs through the middle of this profile, which would sweep the same ring twice. Pick an axis that stays on one side of it.');
+    if (hi < 1e-5 && lo > -1e-5) throw new Error('Profile lies on the axis');
+    const k = hi > 1e-5 ? 1 : -1; // which way the sweep moves relative to the profile normal
+
+    const emit = (p, q, r) => { // p, q, r: { p: Vector3, n: Vector3 }; k < 0 flips the winding
+      const area = new THREE.Vector3().crossVectors(q.p.clone().sub(p.p), r.p.clone().sub(p.p)).length();
+      if (area < 1e-12) return;
+      return [p, q, r];
     };
-    const loops = [profile.outer, ...profile.holes].map((L) => ({ pts: L.pts.map(toSR), smooth: L.smooth }));
-    const all = loops.flatMap((L) => L.pts.map((p) => p[1]));
-    const hi = Math.max(...all), lo = Math.min(...all);
-    if (hi > 1e-5 && lo < -1e-5) throw new Error('Profile crosses the axis of revolution');
-    const sign = hi > 1e-5 ? 1 : -1;
-    const sr = loops.map((L, i) => {
-      const pts = L.pts.map(([s, rr]) => [s, Math.abs(rr)]);
-      const loop = { pts, smooth: L.smooth };
-      return orient(loop, i === 0);
-    });
-    const D3 = dirToWorld(frame, dx, dy);
-    const R3 = dirToWorld(frame, -dy * sign, dx * sign);
-    const W3 = [
-      D3[1] * R3[2] - D3[2] * R3[1],
-      D3[2] * R3[0] - D3[0] * R3[2],
-      D3[0] * R3[1] - D3[1] * R3[0],
-    ];
-    const A3 = toWorld(frame, axis.a[0], axis.a[1]);
-    const radial = (t) => R3.map((x, i) => x * Math.cos(t) + W3[i] * Math.sin(t));
-    const tangent = (t) => R3.map((x, i) => -x * Math.sin(t) + W3[i] * Math.cos(t));
-    const P = (s, r, t) => {
-      const rad = radial(t);
-      return A3.map((x, i) => x + D3[i] * s + rad[i] * r);
-    };
-    const N3 = (ns, nr, t) => {
-      const rad = radial(t);
-      return D3.map((x, i) => x * ns + rad[i] * nr);
+    const tri = (t, planar) => {
+      if (!t) return;
+      const [p, q, r] = k > 0 ? t : [t[0], t[2], t[1]];
+      bld.tri(p.p.toArray(), q.p.toArray(), r.p.toArray(), p.n.toArray(), q.n.toArray(), r.n.toArray(), planar);
     };
 
-    for (const L of sr) {
-      const vn = edgeVertexNormals(L.pts, L.smooth);
-      const n = L.pts.length;
-      for (let i = 0; i < n; i++) {
-        const p = L.pts[i], q = L.pts[(i + 1) % n];
-        // edge lies on a flat disc (perpendicular to axis) and isn't flagged smooth
-        const planar = !L.smooth[i] && Math.abs(q[0] - p[0]) < 1e-9;
+    for (const L of loops) {
+      const pts = L.pts.map(([x, y]) => pt(x, y));
+      const m = pts.length;
+      const dirs = pts.map((p, i) => unitOr(pts[(i + 1) % m].clone().sub(p), new THREE.Vector3(1, 0, 0)));
+      const radial = pts.map((p) => { const w = p.clone().sub(A); return w.sub(D.clone().multiplyScalar(w.dot(D))); });
+      const tStart = (i) => (L.smooth[i] && L.smooth[(i - 1 + m) % m] ? unitOr(dirs[i].clone().add(dirs[(i - 1 + m) % m]), dirs[i]) : dirs[i]);
+      const tEnd = (i) => (L.smooth[i] && L.smooth[(i + 1) % m] ? unitOr(dirs[i].clone().add(dirs[(i + 1) % m]), dirs[i]) : dirs[i]);
+      const vert = (i, other, T0, t) => {
+        const r = radial[i].lengthSq() < 1e-18 ? radial[other] : radial[i]; // on the axis: borrow the other end's direction
+        const S = new THREE.Vector3().crossVectors(D, rotDir(unitOr(r.clone(), new THREE.Vector3(1, 0, 0)), t));
+        const N = unitOr(new THREE.Vector3().crossVectors(rotDir(T0, t), S), n).multiplyScalar(k);
+        return { p: rotPoint(pts[i], t), n: N };
+      };
+      for (let i = 0; i < m; i++) {
+        const o = (i + 1) % m;
+        const planar = !L.smooth[i] && Math.abs(dirs[i].dot(D)) < 1e-6; // a flat ring perpendicular to the axis
+        const ts = tStart(i), te = tEnd(i);
         for (let j = 0; j < steps; j++) {
           const t0 = (angle * j) / steps, t1 = (angle * (j + 1)) / steps;
-          const A = P(p[0], p[1], t0), B = P(q[0], q[1], t0);
-          const C = P(q[0], q[1], t1), D = P(p[0], p[1], t1);
-          const na0 = N3(vn[i][0][0], vn[i][0][1], t0), nb0 = N3(vn[i][1][0], vn[i][1][1], t0);
-          const na1 = N3(vn[i][0][0], vn[i][0][1], t1), nb1 = N3(vn[i][1][0], vn[i][1][1], t1);
-          b.tri(A, B, C, na0, nb0, nb1, planar);
-          b.tri(A, C, D, na0, nb1, na1, planar);
+          const a0 = vert(i, o, ts, t0), b0 = vert(o, i, te, t0), c1 = vert(o, i, te, t1), d1 = vert(i, o, ts, t1);
+          tri(emit(a0, b0, c1), planar);
+          tri(emit(a0, c1, d1), planar);
         }
       }
     }
-    if (!full) {
-      const capProfile = { outer: sr[0], holes: sr.slice(1) };
-      const t0 = 0, t1 = angle;
-      const back = tangent(t0).map((x) => -x), fwd = tangent(t1);
-      for (const [p, q, r] of capTriangles(capProfile)) {
-        b.tri(P(p[0], p[1], t1), P(q[0], q[1], t1), P(r[0], r[1], t1), fwd, fwd, fwd, true);
-        b.tri(P(p[0], p[1], t0), P(r[0], r[1], t0), P(q[0], q[1], t0), back, back, back, true);
+    if (!full) { // flat caps at both ends of a partial sweep
+      const nEnd = rotDir(n, angle).multiplyScalar(k), nStart = n.clone().multiplyScalar(-k);
+      for (const [p, q, r] of capTriangles(profile)) {
+        const w = [p, q, r].map(([x, y]) => pt(x, y));
+        const e = w.map((v) => rotPoint(v, angle));
+        const end = k > 0 ? [0, 1, 2] : [0, 2, 1], start = k > 0 ? [0, 2, 1] : [0, 1, 2];
+        bld.tri(...end.map((i) => e[i].toArray()), ...end.map(() => nEnd.toArray()), true);
+        bld.tri(...start.map((i) => w[i].toArray()), ...start.map(() => nStart.toArray()), true);
       }
     }
   }
-  return b.geometry();
+  return bld.geometry();
+}
+
+// The connected flat face that contains triangle `tri`, as profiles in the face's own frame
+// (so it can be extruded like a sketch profile). Returns { frame, profiles } or null for a curved or empty face.
+export function facePatch(geometry, tri) {
+  const pos = geometry.attributes.position.array, planar = geometry.userData.planar;
+  const tn = triNormals(geometry);
+  const n0 = [tn[tri * 3], tn[tri * 3 + 1], tn[tri * 3 + 2]];
+  if ((planar && !planar[tri]) || (!n0[0] && !n0[1] && !n0[2])) return null;
+  const d0 = n0[0] * pos[tri * 9] + n0[1] * pos[tri * 9 + 1] + n0[2] * pos[tri * 9 + 2];
+  const flat = (t) => {
+    if (planar && !planar[t]) return false;
+    if (tn[t * 3] * n0[0] + tn[t * 3 + 1] * n0[1] + tn[t * 3 + 2] * n0[2] < 0.9999) return false;
+    for (let k = 0; k < 3; k++) {
+      const i = t * 9 + k * 3;
+      if (Math.abs(n0[0] * pos[i] + n0[1] * pos[i + 1] + n0[2] * pos[i + 2] - d0) > 1e-4) return false;
+    }
+    return true;
+  };
+  const Q = 1e3;
+  const key = (i) => `${Math.round(pos[i] * Q)},${Math.round(pos[i + 1] * Q)},${Math.round(pos[i + 2] * Q)}`;
+  const count = pos.length / 9;
+  const edgeTris = new Map(); // undirected edge -> coplanar triangles on it
+  for (let t = 0; t < count; t++) {
+    if (!flat(t)) continue;
+    for (let k = 0; k < 3; k++) {
+      const a = key(t * 9 + k * 3), b = key(t * 9 + ((k + 1) % 3) * 3);
+      const ek = a < b ? a + '|' + b : b + '|' + a;
+      if (!edgeTris.has(ek)) edgeTris.set(ek, []);
+      edgeTris.get(ek).push(t);
+    }
+  }
+  // grow the region from the clicked triangle across shared edges
+  const region = new Set([tri]);
+  const queue = [tri];
+  while (queue.length) {
+    const t = queue.pop();
+    for (let k = 0; k < 3; k++) {
+      const a = key(t * 9 + k * 3), b = key(t * 9 + ((k + 1) % 3) * 3);
+      for (const u of edgeTris.get(a < b ? a + '|' + b : b + '|' + a) || []) if (!region.has(u)) { region.add(u); queue.push(u); }
+    }
+  }
+  // boundary = directed edges whose reverse is not in the region
+  const dir = new Map();
+  const pt = new Map();
+  for (const t of region) {
+    for (let k = 0; k < 3; k++) {
+      const i = t * 9 + k * 3, j = t * 9 + ((k + 1) % 3) * 3;
+      const a = key(i), b = key(j);
+      pt.set(a, [pos[i], pos[i + 1], pos[i + 2]]);
+      pt.set(b, [pos[j], pos[j + 1], pos[j + 2]]);
+      dir.set(a + '>' + b, [a, b]);
+    }
+  }
+  const out = new Map();
+  for (const [a, b] of dir.values()) {
+    if (dir.has(b + '>' + a)) continue;
+    if (!out.has(a)) out.set(a, []);
+    out.get(a).push(b);
+  }
+  const frame = frameFromNormal(n0, [pos[tri * 9], pos[tri * 9 + 1], pos[tri * 9 + 2]]);
+  const loops = [];
+  const used = new Set();
+  for (const [start, nexts] of out) {
+    for (const first of nexts) {
+      if (used.has(start + '>' + first)) continue;
+      const ring = [];
+      let a = start, b = first;
+      while (!used.has(a + '>' + b)) {
+        used.add(a + '>' + b);
+        ring.push(toLocal(frame, pt.get(a)));
+        a = b;
+        const options = (out.get(a) || []).filter((c) => !used.has(a + '>' + c));
+        if (!options.length) break;
+        b = options[0];
+      }
+      if (ring.length >= 3) loops.push(ring);
+    }
+  }
+  // drop collinear points (the boolean step leaves many), then work out which edges are curved
+  const tidy = (ring) => {
+    let pts = ring;
+    for (let changed = true; changed && pts.length > 3; ) {
+      changed = false;
+      for (let i = 0; i < pts.length && pts.length > 3; i++) {
+        const p = pts[(i - 1 + pts.length) % pts.length], q = pts[i], r = pts[(i + 1) % pts.length];
+        const cr = (q[0] - p[0]) * (r[1] - q[1]) - (q[1] - p[1]) * (r[0] - q[0]);
+        const l = Math.hypot(q[0] - p[0], q[1] - p[1]) * Math.hypot(r[0] - q[0], r[1] - q[1]);
+        if (l > 0 && Math.abs(cr) / l < 1e-4 && (q[0] - p[0]) * (r[0] - q[0]) + (q[1] - p[1]) * (r[1] - q[1]) > 0) { pts = pts.filter((_, k) => k !== i); changed = true; break; }
+      }
+    }
+    const n = pts.length;
+    const d = pts.map((p, i) => {
+      const q = pts[(i + 1) % n];
+      const l = Math.hypot(q[0] - p[0], q[1] - p[1]) || 1;
+      return [(q[0] - p[0]) / l, (q[1] - p[1]) / l];
+    });
+    const gentle = (a, b) => a[0] * b[0] + a[1] * b[1] > Math.cos((35 * Math.PI) / 180);
+    return { pts, smooth: d.map((v, i) => gentle(d[(i - 1 + n) % n], v) && gentle(v, d[(i + 1) % n])) };
+  };
+  const outers = [], holes = [];
+  for (const ring of loops) (signedArea(ring) > 0 ? outers : holes).push(tidy(ring));
+  if (!outers.length) return null;
+  const profiles = outers.map((outer) => ({ outer, holes: [], area: signedArea(outer.pts) }));
+  for (const h of holes) {
+    const host = profiles.find((p) => pointInPoly(h.pts[0], p.outer.pts));
+    if (host) host.holes.push(h);
+  }
+  return { frame, profiles, tris: [...region] };
+}
+
+// A copy of the geometry moved by `offset` ([x, y, z] in mm). Normals and flat-face flags carry over.
+export function translateGeometry(g, offset) {
+  const pos = g.attributes.position.array.slice();
+  for (let i = 0; i < pos.length; i++) pos[i] += offset[i % 3];
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', new THREE.BufferAttribute(pos, 3));
+  out.setAttribute('normal', g.attributes.normal.clone());
+  if (g.userData.planar) out.userData.planar = g.userData.planar;
+  out.computeBoundingBox();
+  out.computeBoundingSphere();
+  return out;
+}
+
+// A copy of the geometry turned by `angles` ([x, y, z] in degrees) about `center`. Normals and flat-face flags carry over.
+export function rotateGeometry(g, angles, center) {
+  const q = new THREE.Quaternion().setFromEuler(new THREE.Euler(...angles.map((a) => (a * Math.PI) / 180), 'XYZ'));
+  const c = new THREE.Vector3(...center);
+  const v = new THREE.Vector3();
+  const turn = (attr, about) => {
+    const arr = attr.array.slice();
+    for (let i = 0; i < arr.length; i += 3) {
+      v.set(arr[i], arr[i + 1], arr[i + 2]).sub(about).applyQuaternion(q).add(about);
+      arr[i] = v.x; arr[i + 1] = v.y; arr[i + 2] = v.z;
+    }
+    return new THREE.BufferAttribute(arr, 3);
+  };
+  const out = new THREE.BufferGeometry();
+  out.setAttribute('position', turn(g.attributes.position, c));
+  out.setAttribute('normal', turn(g.attributes.normal, new THREE.Vector3()));
+  if (g.userData.planar) out.userData.planar = g.userData.planar;
+  out.computeBoundingBox();
+  out.computeBoundingSphere();
+  return out;
 }
 
 // Closed loop of 2D points resampled to n points of equal arc length.
