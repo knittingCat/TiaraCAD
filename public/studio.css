@@ -1936,3 +1936,15 @@ body:has(#home-page:not([hidden])) #timeline {
   gap: 8px;
   margin-top: 12px;
 }
+/* Rotation arrows are projected in their actual axis planes. */
+.shape-handle.rotation { width:34px; height:34px; }
+.shape-handle.rotation:hover { color:inherit; }
+.rotation-axis-badge { position:absolute;right:-7px;bottom:-3px;display:grid;place-items:center;width:15px;height:15px;border-radius:50%;background:white;border:1px solid currentColor;font:700 10px/1 system-ui; }
+.rotation-axis-line { fill:none;stroke:var(--axis-color);stroke-width:1.3;stroke-dasharray:5 4;opacity:.65;pointer-events:none; }
+.rotation-guide .orbit-arc { stroke:var(--axis-color);stroke-width:2.5; }
+.rotation-guide.highlighted .orbit-arc { stroke-width:4; }
+.rotation-guide-label { fill:var(--axis-color);stroke:white;stroke-width:4;paint-order:stroke;stroke-linejoin:round;font:650 12px system-ui;pointer-events:none; }
+.rotation-sweep { fill:none;stroke-width:5;stroke-linecap:round;opacity:.8;pointer-events:none; }
+.tutorial-link { display:inline-flex;align-items:center;border:1px solid #d7cee9;border-radius:10px;padding:11px 16px;margin:10px 0 0 10px;color:#6343a2;font-weight:600;text-decoration:none; }
+.tutorial-link:hover { background:#eee8ff; }
+.tutorial-link:focus-visible { outline:3px solid #a18be4;outline-offset:2px; }

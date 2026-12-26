@@ -438,6 +438,8 @@ export function mountShortcuts(api) {
     "keydown",
     (e) => {
       if (
+        (e.key.startsWith("Arrow") &&
+          e.target.closest?.(".shape-handle.rotation, .orbit-arc")) ||
         api.getMode() !== "idle" ||
         !$("#home-page").hidden ||
         e.target.matches?.("input,select,textarea,[contenteditable=true]") ||

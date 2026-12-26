@@ -976,3 +976,76 @@ assert.equal(uncaughtErrors.length, 0);
 console.log(
   "PASS binary and ASCII STL import through the file input, append, selection, undo/redo, and imported-body movement",
 );
+
+// Axis labels, projected arrows, signed sweeps, and keyboard turns agree.
+key("Escape");
+document.querySelector("#create-design").click();
+window.tiara.addShape("Box");
+const beforeRotationHover = JSON.stringify(window.tiara.doc);
+const turnHandle = document.querySelector('[data-handle="rotate"]');
+assert.ok(
+  Number.parseFloat(turnHandle.style.left) > 100,
+  "Selection positions the handles without waiting for an animation frame",
+);
+turnHandle.dispatchEvent(
+  new window.MouseEvent("pointerover", { bubbles: true }),
+);
+assert.equal(document.querySelector(".orbit-arcs").hidden, false);
+assert.equal(document.querySelector('[data-guide-axis="y"]').style.display, "");
+assert.equal(
+  document.querySelector('[data-guide-axis="x"]').style.display,
+  "none",
+);
+assert.match(turnHandle.textContent, /Z/);
+assert.ok(
+  turnHandle
+    .querySelector(".handle-turn-path")
+    .getAttribute("d")
+    .startsWith("M"),
+);
+assert.equal(JSON.stringify(window.tiara.doc), beforeRotationHover);
+turnHandle.dispatchEvent(
+  new window.KeyboardEvent("keydown", {
+    key: "ArrowRight",
+    shiftKey: true,
+    bubbles: true,
+    cancelable: true,
+  }),
+);
+assert.ok(
+  Math.abs(window.tiara.doc.features[0].matrix[0] - Math.cos(Math.PI / 4)) <
+    1e-9,
+);
+assert.ok(
+  Math.abs(window.tiara.doc.features[0].matrix[2] + Math.sin(Math.PI / 4)) <
+    1e-9,
+);
+press("z");
+assert.equal(JSON.stringify(window.tiara.doc), beforeRotationHover);
+const rotationStart = window.tiara.screen(20, 10, 0),
+  rotationEnd = window.tiara.screen(0, 10, -20);
+turnHandle.dispatchEvent(
+  new window.MouseEvent("pointerdown", {
+    clientX: rotationStart[0],
+    clientY: rotationStart[1],
+    button: 0,
+    bubbles: true,
+    cancelable: true,
+  }),
+);
+pointer("pointermove", ...rotationEnd);
+window.tiara.refreshHandles();
+assert.match(document.querySelector(".handle-feedback").textContent, /Z \+90°/);
+assert.equal(document.querySelector(".rotation-sweep").style.display, "");
+assert.ok(
+  document.querySelector(".rotation-sweep").getAttribute("d").startsWith("M"),
+);
+pointer("pointerup", ...rotationEnd);
+assert.equal(uncaughtErrors.length, 0);
+assert.equal(
+  new URL(document.querySelector(".tutorial-link").href).pathname,
+  "/tutorial/",
+);
+console.log(
+  "PASS rotation handles reveal labeled directional guides without edits, turn by keyboard with undo, and show a signed live sweep",
+);

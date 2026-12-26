@@ -20,6 +20,13 @@ import { svgGeometry } from "./svg-import.js";
 import { mountCruise } from "./cruise.js";
 import { mountEditorChrome } from "./editor-chrome.js";
 import { decorateTools } from "./icons.js";
+import {
+  ROTATION_AXES,
+  rotationAxis,
+  rotationArc,
+  miniRotationPath,
+  svgPath,
+} from "./rotation-guides.js";
 import { mountTrailingGroup } from "./trailing-group.js";
 import { createInspector } from "./inspector.js";
 import { mountLibrary } from "./library.js";
@@ -887,7 +894,11 @@ export function mountStudio(api) {
           const step = ((e.shiftKey ? 45 : 1) * Math.PI) / 180;
           angle = Math.round(angle / step) * step;
           change = new THREE.Matrix4().makeRotationAxis(normal, angle);
-          feedback.textContent = `${Math.round((angle * 180) / Math.PI)}°`;
+          g.angle = angle;
+          const label = rotationAxis(g.kind).label;
+          const degrees = Math.round((angle * 180) / Math.PI);
+          feedback.textContent = `${label} ${degrees > 0 ? "+" : ""}${degrees}°`;
+          feedback.style.borderColor = rotationAxis(g.kind).color;
         } else {
           api.setRay(e);
           const point = api.raycaster.ray.intersectPlane(
@@ -1048,23 +1059,23 @@ export function mountStudio(api) {
     { id: "rotate-x", title: "Rotate around X", style: "rotation" },
     { id: "rotate-z", title: "Rotate around Y", style: "rotation" },
   ];
-  const arrow =
-    '<svg viewBox="0 0 32 32" aria-hidden="true"><path d="M8 24a11 11 0 1 1 17-3" fill="none" stroke="currentColor" stroke-width="2.5"/><path d="m19 20 7 5 2-8" fill="currentColor"/></svg>';
+  let hoveredRotation = null;
+  const miniArrow = (axis) =>
+    `<svg viewBox="0 0 32 32" aria-hidden="true"><defs><marker id="mini-turn-${axis}" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="5" markerHeight="5" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="currentColor"/></marker></defs><path class="handle-turn-path" fill="none" stroke="currentColor" stroke-width="2" marker-end="url(#mini-turn-${axis})"/></svg><span class="rotation-axis-badge">${rotationAxis(axis).label}</span>`;
   handles.innerHTML =
     '<svg class="selection-guides"><polygon class="selection-footprint"/><line class="height-guide"/></svg>' +
     handleDefs
       .map(
         (d) =>
-          `<button class="shape-handle ${d.style}" data-handle="${d.id}" title="${d.title}" aria-label="${d.title}">${d.style === "rotation" ? arrow : ""}</button>`,
+          `<button class="shape-handle ${d.style}" data-handle="${d.id}" title="${d.style === "rotation" ? `${rotationAxis(d.id).label} axis: ${rotationAxis(d.id).action}. Arrow shows positive rotation; drag either way.` : d.title}" aria-label="${d.title}">${d.style === "rotation" ? miniArrow(rotationAxis(d.id).axis) : ""}</button>`,
       )
       .join("") +
-    '<svg class="orbit-arcs" aria-label="Choose rotation axis">' +
-    ["x", "y", "z"]
-      .map(
-        (axis) =>
-          `<path class="orbit-hit" data-rotation-axis="${axis}"/><path class="orbit-arc axis-${axis}" data-rotation-axis="${axis}" tabindex="0" role="button" aria-label="Rotate around ${axis === "y" ? "Z" : axis === "z" ? "Y" : "X"} axis"><title>Rotate around ${axis === "y" ? "Z" : axis === "z" ? "Y" : "X"}</title></path>`,
-      )
-      .join("") +
+    '<svg class="orbit-arcs" aria-label="Rotation direction guides">' +
+    ROTATION_AXES.map(
+      ({ axis, label, color, action }) =>
+        `<defs><marker id="turn-arrow-${axis}" viewBox="0 0 8 8" refX="6" refY="4" markerWidth="6" markerHeight="6" orient="auto-start-reverse"><path d="M0 0L8 4L0 8Z" fill="${color}"/></marker></defs><g class="rotation-guide" data-guide-axis="${axis}" style="--axis-color:${color}"><path class="rotation-axis-line"/><path class="orbit-hit" data-rotation-axis="${axis}"/><path class="orbit-arc axis-${axis}" data-rotation-axis="${axis}" tabindex="0" role="button" aria-label="${label} axis: ${action}; arrow shows positive rotation" marker-end="url(#turn-arrow-${axis})"><title>${label} axis · ${action} · arrow is positive rotation</title></path><text class="rotation-guide-label">${label} · + direction</text></g>`,
+    ).join("") +
+    '<path class="rotation-sweep"/>' +
     '</svg><svg class="rotation-protractor" hidden viewBox="0 0 180 180"><circle cx="90" cy="90" r="78"/>' +
     Array.from(
       { length: 72 },
@@ -1074,6 +1085,30 @@ export function mountStudio(api) {
     '</svg><output class="handle-feedback" hidden></output>';
   const feedback = handles.querySelector(".handle-feedback"),
     protractor = handles.querySelector(".rotation-protractor");
+  const hoverRotation = (e) => {
+    const target = e.target.closest("[data-handle], [data-rotation-axis]");
+    const axis =
+      target &&
+      (rotationAxis(target.dataset.handle) ||
+        rotationAxis(target.dataset.rotationAxis));
+    if (axis) {
+      hoveredRotation = axis.axis;
+      positionHandles(false);
+    }
+  };
+  handles.addEventListener("pointerover", hoverRotation);
+  handles.addEventListener("focusin", hoverRotation);
+  for (const type of ["pointerout", "focusout"])
+    handles.addEventListener(type, (e) => {
+      if (
+        !e.target
+          .closest("[data-handle], [data-rotation-axis]")
+          ?.contains(e.relatedTarget)
+      ) {
+        hoveredRotation = null;
+        positionHandles(false);
+      }
+    });
   handles.addEventListener("pointerdown", (e) => {
     const arc = e.target.closest("[data-rotation-axis]"),
       button = e.target.closest("[data-handle]");
@@ -1095,6 +1130,40 @@ export function mountStudio(api) {
         }
       }
     }
+  });
+  handles.addEventListener("keydown", (e) => {
+    const control = e.target.closest("[data-handle], [data-rotation-axis]"),
+      axis =
+        control &&
+        (rotationAxis(control.dataset.handle) ||
+          rotationAxis(control.dataset.rotationAxis));
+    if (!axis || !["ArrowLeft", "ArrowRight"].includes(e.key)) return;
+    e.preventDefault();
+    e.stopPropagation();
+    const items = requireItems();
+    if (!items) return;
+    const center =
+      pivotTool.getState()?.center ||
+      boxOf(items).getCenter(new THREE.Vector3());
+    const amount =
+        ((e.key === "ArrowRight" ? 1 : -1) * (e.shiftKey ? 45 : 1) * Math.PI) /
+        180,
+      normal = new THREE.Vector3();
+    normal[axis.axis] = 1;
+    transform(
+      items,
+      new THREE.Matrix4()
+        .makeTranslation(...center)
+        .multiply(new THREE.Matrix4().makeRotationAxis(normal, amount))
+        .multiply(
+          new THREE.Matrix4().makeTranslation(...center.clone().negate()),
+        ),
+    );
+    finish();
+    hoveredRotation = axis.axis;
+    api.flash(
+      `${axis.label} ${amount > 0 ? "+" : ""}${Math.round((amount * 180) / Math.PI)}° · arrow shows positive rotation`,
+    );
   });
   let editingProperties = false;
   const inspector = createInspector($("#shape-inspector"), {
@@ -1148,6 +1217,7 @@ export function mountStudio(api) {
     if (!items.length) return;
     const box = boxOf(items);
     outline.box.copy(box);
+    positionHandles(false);
     if (gesture || editingProperties) return;
     const size = box.getSize(new THREE.Vector3());
     const originals = items.map(({ f }) => ({
@@ -1206,10 +1276,11 @@ export function mountStudio(api) {
     };
   }
   const handleRay = new THREE.Raycaster();
-  function positionHandles() {
+  function positionHandles(schedule = true) {
+    camera.updateMatrixWorld();
     if (api.getMode() !== "idle" || alignTool.active || cruiseTool.active) {
       handles.hidden = true;
-      requestAnimationFrame(positionHandles);
+      if (schedule) requestAnimationFrame(() => positionHandles());
       return;
     }
     const items = selected(),
@@ -1260,6 +1331,12 @@ export function mountStudio(api) {
         let p,
           occluded = false;
         if (def.style === "rotation") {
+          const axis = rotationAxis(def.id);
+          const control = handles.querySelector(`[data-handle="${def.id}"]`);
+          control.style.color = axis.color;
+          control
+            .querySelector(".handle-turn-path")
+            .setAttribute("d", miniRotationPath(axis.axis, camera));
           const point =
             def.id === "rotate"
               ? new THREE.Vector3(center.x, box.min.y, box.max.z)
@@ -1302,45 +1379,66 @@ export function mountStudio(api) {
         el.hidden = p.z > 1 || !!orbit || occluded;
       }
       const arcs = handles.querySelector(".orbit-arcs");
-      arcs.hidden = !orbit;
-      if (orbit) {
-        const radius = Math.max(
-          orbit.box.getSize(new THREE.Vector3()).length() * 0.55,
-          12,
-        );
-        for (const axis of ["x", "y", "z"]) {
-          const points = Array.from({ length: 81 }, (_, i) => {
-            const t = ((i / 80) * 1.7 + 0.12) * Math.PI,
-              p = orbit.center.clone();
-            if (axis === "x") {
-              p.y += Math.cos(t) * radius;
-              p.z += Math.sin(t) * radius;
-            } else if (axis === "y") {
-              p.x += Math.cos(t) * radius;
-              p.z += Math.sin(t) * radius;
-            } else {
-              p.x += Math.cos(t) * radius;
-              p.y += Math.sin(t) * radius;
-            }
-            return projectPoint(p);
-          });
-          arcs
-            .querySelectorAll(`[data-rotation-axis="${axis}"]`)
-            .forEach((path) =>
-              path.setAttribute(
-                "d",
-                points
-                  .map(
-                    (p, i) =>
-                      `${i ? "L" : "M"}${p.x - rect.left},${p.y - rect.top}`,
-                  )
-                  .join(" "),
+      const rotating = gesture?.kind.startsWith("rotate")
+        ? rotationAxis(gesture.kind).axis
+        : null;
+      const activeAxis = rotating || hoveredRotation;
+      arcs.hidden = !(orbit || activeAxis);
+      const guideCenter = gesture?.center || orbit?.center || center;
+      const guideBox = gesture?.box || orbit?.box || box;
+      const radius = Math.max(
+        guideBox.getSize(new THREE.Vector3()).length() * 0.62,
+        12,
+      );
+      const local = (p) => {
+        const q = projectPoint(p);
+        return { x: q.x - rect.left, y: q.y - rect.top };
+      };
+      for (const { axis } of ROTATION_AXES) {
+        const group = arcs.querySelector(`[data-guide-axis="${axis}"]`);
+        group.style.display = orbit || activeAxis === axis ? "" : "none";
+        group.classList.toggle("highlighted", activeAxis === axis);
+        const points = rotationArc(axis, guideCenter, radius).map(local);
+        group
+          .querySelectorAll("path[data-rotation-axis]")
+          .forEach((path) => path.setAttribute("d", svgPath(points)));
+        const normal = new THREE.Vector3();
+        normal[axis] = 1;
+        group
+          .querySelector(".rotation-axis-line")
+          .setAttribute(
+            "d",
+            svgPath([
+              local(
+                guideCenter.clone().addScaledVector(normal, -radius * 0.85),
               ),
-            );
-        }
+              local(guideCenter.clone().addScaledVector(normal, radius * 0.85)),
+            ]),
+          );
+        const label = group.querySelector("text"),
+          point = points[points.length - 1];
+        label.setAttribute("x", point.x + 12);
+        label.setAttribute("y", point.y - 10);
+      }
+      const sweep = arcs.querySelector(".rotation-sweep");
+      sweep.style.display =
+        rotating && gesture.rotationVector && gesture.angle ? "" : "none";
+      if (rotating && gesture.rotationVector && gesture.angle) {
+        const points = Array.from({ length: 49 }, (_, i) =>
+          local(
+            gesture.rotationVector
+              .clone()
+              .applyAxisAngle(gesture.rotationNormal, (gesture.angle * i) / 48)
+              .multiplyScalar(radius)
+              .add(guideCenter),
+          ),
+        );
+        sweep.setAttribute("d", svgPath(points));
+        sweep.style.stroke = rotationAxis(rotating).color;
+        sweep.setAttribute("marker-end", `url(#turn-arrow-${rotating})`);
       }
     } else handles.hidden = true;
-    requestAnimationFrame(positionHandles);
+    if (schedule) requestAnimationFrame(() => positionHandles());
   }
   let inspectorSelection = "";
   window.addEventListener("tiara-selection", () => {
@@ -1571,7 +1669,7 @@ export function mountStudio(api) {
   Object.assign(window.tiara, {
     addShape,
     refreshHandles: () => {
-      positionHandles();
+      positionHandles(false);
       alignTool.refresh();
     },
     pickObject: objectTools.pick,
